@@ -248,15 +248,6 @@ namespace ClimbTogether.Game.Economy.CoopPerks
                     ta.localPosition += push * 0.5f;
                     tb.localPosition -= push * 0.5f;
                 }
-            foreach (var it in _items)
-            {
-                var drop = it?.GetDropObject(false);
-                if (drop == null) continue;
-                var t = drop.transform;
-                t.localPosition = _zone.Contain(Vector3.MoveTowards(t.localPosition, _zone.Centre, min * 0.3f * dt), PouchZone.Inset);
-                t.localRotation = _zone.Facing(t.localPosition, it.upDirection);
-                t.localScale = Vector3.Lerp(t.localScale, Vector3.one * BagItemScale * Mathf.Max(0.01f, it.inventoryScale), dt * 6f);
-            }
         }
 
         private void OnMirrorGone(Item item)
