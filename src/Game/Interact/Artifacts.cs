@@ -92,7 +92,7 @@ namespace ClimbTogether.Game.Interact
             return go;
         }
 
-        private const float ClientHoldGrace = 5f;
+        private const float ClientHoldGrace = 0f;
 
         private static NetAnchor AnchorHold(GameObject go)
         {

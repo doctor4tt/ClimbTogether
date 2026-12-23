@@ -6,6 +6,7 @@ using UnityEngine;
 
 namespace ClimbTogether.Game.World
 {
+
     public static class WorldPause
     {
         public static bool MenuOpen { get; internal set; }
@@ -15,12 +16,20 @@ namespace ClimbTogether.Game.World
     [HarmonyPatch(typeof(CL_GameManager), nameof(CL_GameManager.Pause))]
     internal static class Patch_CL_GameManager_Pause
     {
+        public static bool localInteractionHand0 = false;
+        public static bool localInteractionHand1 = false;
+
         private static bool Prefix(CL_GameManager __instance)
         {
             if (!Net.Active) return true;
             if (Time.frameCount == WorldPause.LastUnpauseFrame) return false;
             if (WorldPause.MenuOpen) { __instance.UnPause(); return false; }
             Cursor.lockState = CursorLockMode.None;
+            ENT_Player p = ENT_Player.GetPlayer();
+            p.StopInteraction(0, "", false);
+            p.StopInteraction(1, "", false);
+            p.LockCamera();
+            p.LockInteraction();
             WorldAccess.SetShowCursor(true);
             if (__instance.pauseMenu != null) __instance.pauseMenu.SetActive(true);
             WorldPause.MenuOpen = true;
@@ -38,6 +47,8 @@ namespace ClimbTogether.Game.World
             if (!CL_GameManager.isDead())
             {
                 Cursor.lockState = CursorLockMode.Locked;
+                ENT_Player.GetPlayer().UnlockCamera();
+                ENT_Player.GetPlayer().UnlockInteraction();
                 WorldAccess.SetShowCursor(false);
             }
             if (__instance.pauseMenu != null) __instance.pauseMenu.SetActive(false);

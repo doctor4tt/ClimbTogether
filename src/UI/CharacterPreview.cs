@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using ClimbTogether.Game.Players;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace ClimbTogether.UI
@@ -108,11 +109,9 @@ namespace ClimbTogether.UI
             _stage = new GameObject("CT_CharacterPreviewStage");
             Object.DontDestroyOnLoad(_stage);
             _stage.transform.position = Origin;
-            AddLight("Key", new Vector3(35f, 205f, 0f), new Color(1f, 0.96f, 0.9f), 1.05f);
-            AddLight("Fill", new Vector3(15f, 120f, 0f), new Color(0.75f, 0.82f, 1f), 0.45f);
-            AddLight("Rim", new Vector3(20f, 20f, 0f), Color.white, 0.6f);
             _ambient = new UnityEngine.Rendering.SphericalHarmonicsL2();
             _ambient.AddAmbientLight(new Color(0.28f, 0.28f, 0.3f));
+            _ambient.AddDirectionalLight(math.normalize(new Vector3(1f, 1f, 1f)), Color.white, 1.0f);
             _stage.SetActive(_active);
             return true;
         }

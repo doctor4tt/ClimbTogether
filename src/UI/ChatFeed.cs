@@ -80,7 +80,7 @@ namespace ClimbTogether.UI
         {
             text = UiStyle.Sanitize(text, system ? MaxChars * 2 : MaxChars);
             if (text.Length == 0) return;
-            string shown = system ? Hud.NoParse(text) : "<color=#FFD447>" + Hud.NoParse(who) + "</color>  " + Hud.NoParse(text);
+            string shown = system ? Hud.NoParse(text) : "<color=#FFD447>" + Hud.NoParse(who) + "</color> : " + Hud.NoParse(text);
             _lines.Add(new Line { Who = who, Text = text, Shown = shown, IsSystem = system, Time = UnityEngine.Time.unscaledTime });
             if (_lines.Count > Keep) _lines.RemoveRange(0, _lines.Count - Keep);
             CtLog.Info(system ? "[Chat] * " + text : $"[Chat] <{who}> {text}");
@@ -94,6 +94,7 @@ namespace ClimbTogether.UI
             _shownInput = null;
             _openedFrame = UnityEngine.Time.frameCount;
             UiInput.SetChatTyping(true);
+            SuppressCommandBindsPatch.DisableBinds = true;
         }
 
         internal static void CloseInput()
@@ -102,6 +103,7 @@ namespace ClimbTogether.UI
             _typing = false;
             _input = "";
             UiInput.SetChatTyping(false);
+            SuppressCommandBindsPatch.DisableBinds = false;
         }
 
         private static void Submit()

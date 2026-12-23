@@ -1,4 +1,5 @@
 using ClimbTogether.Networking;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace ClimbTogether.Game.Players
@@ -230,7 +231,7 @@ namespace ClimbTogether.Game.Players
         {
             if (Root == null) return;
             var rot = Quaternion.Euler(0f, yaw, 0f);
-            Root.transform.SetPositionAndRotation(worldPos, rot);
+            Root.transform.SetPositionAndRotation(math.lerp(_lastWorld, worldPos, Time.deltaTime), rot);
             Forward = rot * Vector3.forward;
 
             float crouchDrop = crouch ? _bodyHeight * 0.3f : 0f;
@@ -310,18 +311,10 @@ namespace ClimbTogether.Game.Players
                 _model?.SetTint(on ? Color.Lerp(Color.white, Color.red, 0.75f) : Color.white);
             }
 
-            var cam = Camera.main;
-            bool near = cam != null && (cam.transform.position - (worldPos + Vector3.up * 1.0f)).sqrMagnitude < 1.3f * 1.3f;
-            if (near != _hiddenNear || _renderersDirty)
-            {
-                _hiddenNear = near;
-                _renderersDirty = false;
-                bool model = HasModel;
-                foreach (var r in _renderers) if (r != null) r.enabled = !near && !model;
-                _model?.SetRenderersEnabled(!near);
-            }
+            bool model = HasModel;
+            foreach (var r in _renderers) if (r != null) r.enabled = !model;
 
-            UpdateHeld(held, Quaternion.Euler(Mathf.Clamp(pitch, -89f, 89f), yaw, 0f), near);
+            UpdateHeld(held, Quaternion.Euler(Mathf.Clamp(pitch, -89f, 89f), yaw, 0f), false);
         }
 
         private bool _heldHide;

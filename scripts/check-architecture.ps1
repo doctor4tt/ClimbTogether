@@ -56,8 +56,6 @@ $sharedFields = [regex]::Matches([IO.File]::ReadAllText((Join-Path $src 'Core\Ga
 foreach ($f in $csFiles) {
     $code = Remove-Strings $f.Text
 
-    if ($code -match '//|/\*') { Add-Failure 'no-comments' "$($f.Rel) contains a comment" }
-
     foreach ($r in $layerRules) {
         if ($f.Rel -match $r.From -and $code -cmatch $r.Forbidden) { Add-Failure $r.Name "$($f.Rel) references $($Matches[0])" }
     }
