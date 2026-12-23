@@ -6,6 +6,13 @@ namespace ClimbTogether.UI.Lobby
 {
     internal static class Loadouts
     {
+        internal static Dictionary<string, List<string>> loadoutCache = new Dictionary<string, List<string>>();
+
+        public static void ClearCache()
+        {
+            loadoutCache.Clear();
+        }
+
         internal static List<string> Saved(M_Gamemode mode)
         {
             var save = StatManager.saveData;

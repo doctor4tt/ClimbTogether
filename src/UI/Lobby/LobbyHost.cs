@@ -75,6 +75,7 @@ namespace ClimbTogether.UI.Lobby
             {
                 if (screen == LobbyScreen.Setup && State.Screen == LobbyScreen.Setup && asset == State.ModeAsset)
                 {
+                    Loadouts.ClearCache();
                     State.SettingsRev++;
                     ResetReady("the host changed the settings");
                     CtLog.Info($"[Lobby] host settings now [{string.Join(",", settings)}] host-only bindings [{string.Join(",", hostOnly)}] (rev {State.SettingsRev})");
