@@ -28,6 +28,13 @@ namespace ClimbTogether.Game.Interact
             return inv != null && inv.itemRoot != null && go.transform.IsChildOf(inv.itemRoot);
         }
 
+        internal static bool IsReusedLocally(GameObject go)
+        {
+            var ni = go != null ? go.GetComponent<NetItem>() : null;
+            if (ni != null && (ni.LocallyTaken || (ni.IsRegistered && ni.Id.IsDynamic))) return true;
+            return EquipmentLockers.InLocker(go);
+        }
+
         public static int RestoredToWorld;
 
         internal sealed class WorldPlacement
@@ -456,6 +463,7 @@ namespace ClimbTogether.Game.Interact
             }
             else if (!ctx.FromHost) return;
             if (ni == null) { Ledger.ApplyLater(m.Id, LedgerKind.ItemTaken); return; }
+            if (SharedGrenades.Detonate(ni)) return;
             RemoveWorldCopy(m.Id, ni);
         }
 
