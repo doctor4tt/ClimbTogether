@@ -100,13 +100,13 @@ namespace ClimbTogether.Game.Players
         public static void WriteList(BitWriter w, List<RosterEntry> list)
         {
             int n = list == null ? 0 : Mathf.Min(list.Count, NetConst.MaxPlayers);
-            w.WriteBits((uint)n, 3);
+            w.WriteBits((uint)n, 4);
             for (int i = 0; i < n; i++) { w.WriteByte(list[i].Peer); w.WriteBool(list[i].Alive); w.WriteBool(list[i].RespawnAssigned); }
         }
 
         public static List<RosterEntry> ReadList(BitReader r)
         {
-            int n = (int)r.ReadBits(3);
+            int n = (int)r.ReadBits(4);
             if (n > NetConst.MaxPlayers) { n = 0; r.MarkOverflow(); }
             var list = new List<RosterEntry>(n);
             for (int i = 0; i < n; i++) list.Add(new RosterEntry { Peer = r.ReadByte(), Alive = r.ReadBool(), RespawnAssigned = r.ReadBool() });
@@ -176,7 +176,7 @@ namespace ClimbTogether.Game.Players
         }
     }
 
-    public enum ProxyForceKind : byte { AddForce = 0, AddForceMaxVel = 1, TonguePull = 2, SetForce = 3, Acceleration = 4 }
+    public enum ProxyForceKind : byte { AddForce = 0, AddForceMaxVel = 1, TonguePull = 2, SetForce = 3, Acceleration = 4, ClampToAxis = 5 }
 
     [NetMessage(MsgIds.PlayersBase + 11, RateLimit = 120)]
     public struct ProxyForceMsg : INetMessage

@@ -52,6 +52,7 @@ namespace ClimbTogether.Game.Entities
             JoinSync.Register("entities", 50, JoinStash.Write, JoinStash.Read);
 
             StaticIds.LevelIndexed += EntitySpawns.OnLevelIndexed;
+            StaticIds.LevelIndexed += MotherSync.OnLevelIndexed;
             StaticIds.LevelForgotten += EntitySpawns.OnLevelForgotten;
             StaticIds.LevelForgotten += OnLevelForgotten;
         }
@@ -104,7 +105,6 @@ namespace ClimbTogether.Game.Entities
             EntityKills.Clear();
             MassControl.Clear();
             AIPlayer.Clear();
-            EntitySpawns.RegisterExistingStatics();
         }
 
         public override void OnSessionEnded(string reason)

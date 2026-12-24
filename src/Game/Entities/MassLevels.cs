@@ -9,17 +9,32 @@ namespace ClimbTogether.Game.Entities
     public static class MassLevels
     {
         private static readonly Dictionary<(byte peer, ushort level), float> _over = new Dictionary<(byte, ushort), float>();
+        private static readonly Dictionary<(byte peer, ushort level), float> _kept = new Dictionary<(byte, ushort), float>();
         public static int Local, Session, Forwarded;
 
         internal static void Init() => Net.On<MassLevelMultMsg>(OnMsg);
 
-        internal static void Clear() { _over.Clear(); Local = Session = Forwarded = 0; }
+        internal static void Clear() { _over.Clear(); _kept.Clear(); Local = Session = Forwarded = 0; }
 
-        internal static void ForgetPeer(byte peer)
+        internal static void ForgetPeer(byte peer) { RemoveWhere(_over, k => k.peer == peer); DropKept(peer); }
+
+        internal static void DropKept(byte peer) => RemoveWhere(_kept, k => k.peer == peer);
+
+        internal static void KeepPeer(byte peer)
         {
-            List<(byte, ushort)> rm = null;
-            foreach (var k in _over.Keys) if (k.peer == peer) (rm ?? (rm = new List<(byte, ushort)>())).Add(k);
-            if (rm != null) foreach (var k in rm) _over.Remove(k);
+            foreach (var kv in _over) if (kv.Key.peer == peer) _kept[kv.Key] = kv.Value;
+            RemoveWhere(_over, k => k.peer == peer);
+        }
+
+        internal static void RestoreKept(byte peer)
+        {
+            foreach (var kv in _kept) if (kv.Key.peer == peer && !_over.ContainsKey(kv.Key)) _over[kv.Key] = kv.Value;
+            DropKept(peer);
+        }
+
+        private static void RemoveWhere(Dictionary<(byte peer, ushort level), float> map, Predicate<(byte peer, ushort level)> match)
+        {
+            foreach (var k in new List<(byte peer, ushort level)>(map.Keys)) if (match(k)) map.Remove(k);
         }
 
         internal static void Inherit(byte to, byte from)
@@ -51,9 +66,8 @@ namespace ClimbTogether.Game.Entities
                 return false;
             }
             Session++;
-            List<(byte, ushort)> rm = null;
-            foreach (var k in _over.Keys) if (k.level == id) (rm ?? (rm = new List<(byte, ushort)>())).Add(k);
-            if (rm != null) foreach (var k in rm) _over.Remove(k);
+            RemoveWhere(_over, k => k.level == id);
+            RemoveWhere(_kept, k => k.level == id);
             CtLog.Info($"[Entities] level {lvl.name} ({id}) mass multiplier {lvl.massSpeedMult:0.##} -> {f:0.##} for the whole session");
             return true;
         }
@@ -80,10 +94,10 @@ namespace ClimbTogether.Game.Entities
         {
             if (lvl == null) return 1f;
             float v = lvl.massSpeedMult;
-            if (!Net.IsHost || _over.Count == 0) return v;
+            if (!Net.IsHost || (_over.Count == 0 && _kept.Count == 0)) return v;
             var p = MassControl.ChaseTarget();
-            if (p == null) return v;
             ushort id = LevelSpace.LevelOf(lvl.transform);
+            if (p == null) return _kept.TryGetValue((MassGate.KeptChased, id), out var k) ? k : v;
             return _over.TryGetValue((p.Peer, id), out var o) ? o : v;
         }
 

@@ -190,7 +190,7 @@ namespace ClimbTogether.Game.Interact
         private static void TryAdd(Item_Object io, ushort level, Dictionary<(int, string), Cluster> byKey, bool companion, bool kit)
         {
             var prefab = io != null && io.itemData != null ? io.itemData.prefabName : null;
-            if (string.IsNullOrEmpty(prefab) || io.transform.parent == null) return;
+            if (string.IsNullOrEmpty(prefab) || io.transform.parent == null || _copyIds.Contains(io.gameObject)) return;
             if (!kit && (companion ? !_companions.Contains(prefab) : !_items.Contains(prefab))) return;
             if (io.GetComponentInParent<UT_SpawnEntityByID>(true) != null) return;
             if (io.GetComponent<AIGameEntity>() != null) return;
@@ -456,9 +456,7 @@ namespace ClimbTogether.Game.Interact
 
         private static GameObject SpawnCopy(Item_Object asset, Item_Object src, Vector3 pos, ushort level, bool stacked)
         {
-            var parent = InteractScope.LevelParent(level);
-            var io = UnityEngine.Object.Instantiate(asset, pos, src.transform.rotation, parent);
-            io.transform.localScale = asset.transform.localScale;
+            var io = InteractScope.SpawnItem(asset, pos, src.transform.rotation, InteractScope.LevelParent(level));
             io.name = asset.name + " (per-player)";
             var srcRb = src.GetComponent<Rigidbody>();
             var rb = io.GetComponent<Rigidbody>();

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using ClimbTogether.Game.Economy.CoopPerks;
+using ClimbTogether.Game.Interact;
 using ClimbTogether.Game.Players;
 using ClimbTogether.Networking;
 using HarmonyLib;
@@ -27,11 +29,71 @@ namespace ClimbTogether.Game.World
         }
         public static string PathFor(string modeName, bool hardmode) => Path.Combine(Dir, CoopSaveData.FileName((modeName ?? "").ToLowerInvariant(), hardmode));
 
-        public static CoopSaveData Load(string modeName, bool hardmode)
+        public static CoopSaveData Load(string modeName, bool hardmode) => Load(PathFor(modeName, hardmode), out _);
+
+        private static CoopSaveData Load(string path, out byte[] file)
         {
-            string path = PathFor(modeName, hardmode);
-            try { return File.Exists(path) ? CoopSaveData.FromBytes(File.ReadAllBytes(path)) : null; }
+            file = null;
+            try
+            {
+                if (!File.Exists(path)) return null;
+                file = File.ReadAllBytes(path);
+                return CoopSaveData.FromBytes(file);
+            }
             catch (Exception e) { CtLog.Warn($"[Saves] reading {path}: {e.Message}"); return null; }
+        }
+
+        private static void WriteFile(string path, byte[] bytes)
+        {
+            string tmp = path + ".tmp";
+            File.WriteAllBytes(tmp, bytes);
+            if (File.Exists(path)) File.Replace(tmp, path, path + ".bak");
+            else File.Move(tmp, path);
+        }
+
+        private const uint PouchMagic = 0x43545045;
+        private const int MaxPouchItems = 64;
+        private const int MaxPouchJson = 16 * 1024;
+
+        private static byte[] WithPouch(byte[] save, List<EntangledEntry> pouch)
+        {
+            if (pouch == null || pouch.Count == 0) return save;
+            int n = Math.Min(pouch.Count, MaxPouchItems);
+            if (n < pouch.Count) CtLog.Warn($"[Saves] the Entangled Pouch holds {pouch.Count} items: only the first {n} are saved");
+            var w = new BitWriter(1024);
+            w.WriteVarUInt((uint)n);
+            for (int i = 0; i < n; i++) { w.WriteString(pouch[i].Prefab ?? "", 128); w.WriteJson(pouch[i].Json); w.WriteFloat(pouch[i].U); w.WriteFloat(pouch[i].V); }
+            var body = w.ToArray();
+            var tail = new BitWriter(8);
+            tail.WriteUInt((uint)body.Length); tail.WriteUInt(PouchMagic);
+            var end = tail.ToArray();
+            var all = new byte[save.Length + body.Length + end.Length];
+            Buffer.BlockCopy(save, 0, all, 0, save.Length);
+            Buffer.BlockCopy(body, 0, all, save.Length, body.Length);
+            Buffer.BlockCopy(end, 0, all, save.Length + body.Length, end.Length);
+            return all;
+        }
+
+        private static List<EntangledEntry> ReadPouch(byte[] file, string path)
+        {
+            var list = new List<EntangledEntry>();
+            try
+            {
+                if (file.Length < 8) return list;
+                var tail = new BitReader(new ArraySegment<byte>(file, file.Length - 8, 8));
+                uint length = tail.ReadUInt();
+                if (tail.ReadUInt() != PouchMagic || length > file.Length - 8) return list;
+                var r = new BitReader(new ArraySegment<byte>(file, file.Length - 8 - (int)length, (int)length));
+                uint n = r.ReadVarUInt();
+                if (n > MaxPouchItems) { CtLog.Warn($"[Saves] {path} lists {n} Entangled Pouch items, the limit is {MaxPouchItems}: none are loaded"); return list; }
+                for (uint i = 0; i < n && !r.Overflow; i++)
+                {
+                    var e = new EntangledEntry { Prefab = r.ReadString(128), Json = r.ReadJson(MaxPouchJson), U = EntangledEntry.Disk(r.ReadFloat()), V = EntangledEntry.Disk(r.ReadFloat()) };
+                    if (!r.Overflow && !string.IsNullOrEmpty(e.Prefab)) list.Add(e);
+                }
+            }
+            catch (Exception e) { CtLog.Warn($"[Saves] reading the Entangled Pouch from {path}: {e.Message}"); }
+            return list;
         }
 
         public static bool Exists(string modeName, bool hardmode) => File.Exists(PathFor(modeName, hardmode));
@@ -71,11 +133,8 @@ namespace ClimbTogether.Game.World
             try
             {
                 Directory.CreateDirectory(Dir);
-                var bytes = data.ToBytes();
-                string tmp = path + ".tmp";
-                File.WriteAllBytes(tmp, bytes);
-                if (File.Exists(path)) File.Replace(tmp, path, path + ".bak");
-                else File.Move(tmp, path);
+                var bytes = WithPouch(data.ToBytes(), EntangledStore.Export());
+                WriteFile(path, bytes);
                 Saves++;
                 var sb = new StringBuilder();
                 foreach (var r in data.Players) sb.Append("\n    ").Append(r);
@@ -97,14 +156,16 @@ namespace ClimbTogether.Game.World
 
         public static bool Stage(string modeName, bool hardmode)
         {
-            var data = Load(modeName, hardmode);
+            string path = PathFor(modeName, hardmode);
+            var data = Load(path, out var file);
             if (data == null || string.IsNullOrEmpty(data.SessionJson)) { CtLog.Info($"[Saves] no co-op save for {modeName}{(hardmode ? " (hardmode)" : "")}"); return false; }
             _staged = data;
             ContinueLoading = true;
             _sessionLoaded = false; _loadedSince = -1f; _beganAt = Time.realtimeSinceStartup;
             Rejoin.PendingContinueRecords = new List<PlayerRecord>(data.Players);
             TeamRevive.PendingLives = data.Disks;
-            CtLog.Info($"[Saves] continuing the co-op save {PathFor(modeName, hardmode)} (saved {data.SavedAtUtc}, area '{data.Area}', {data.Players.Count} players, disk lives {data.Disks.Total})");
+            EntangledStore.RestoreOnNextRun(ReadPouch(file, path));
+            CtLog.Info($"[Saves] continuing the co-op save {path} (saved {data.SavedAtUtc}, area '{data.Area}', {data.Players.Count} players, disk lives {data.Disks.Total})");
             return true;
         }
 
@@ -128,7 +189,7 @@ namespace ClimbTogether.Game.World
         {
             if (!ContinueLoading) return;
             CtLog.Info("[Saves] co-op continue cancelled: " + why);
-            ContinueLoading = false; _staged = null; Rejoin.PendingContinueRecords = null; TeamRevive.PendingLives = null;
+            ContinueLoading = false; _staged = null; Rejoin.PendingContinueRecords = null; TeamRevive.PendingLives = null; EntangledStore.RestoreOnNextRun(null);
         }
 
         internal static CL_SaveManager.SessionSave StagedSession()
@@ -198,7 +259,8 @@ namespace ClimbTogether.Game.World
             if (!Net.IsHost || ContinueLoading || CL_SaveManager.instance == null) return;
             var last = LastSession(CL_SaveManager.instance);
             if (last == null) return;
-            var data = Load(CurrentModeName(), CL_GameManager.IsHardmode());
+            string path = PathFor(CurrentModeName(), CL_GameManager.IsHardmode());
+            var data = Load(path, out var file);
             if (data == null) return;
             SyncVanillaDiskLives();
             int removed = 0;
@@ -207,14 +269,10 @@ namespace ClimbTogether.Game.World
             data.SessionJson = JsonUtility.ToJson(last);
             data.Disks.Entries.Clear();
             foreach (var e in TeamRevive.Lives.Entries) data.Disks.Entries.Add(e);
-            string path = PathFor(data.ModeName, data.Hardmode);
             try
             {
-                var bytes = data.ToBytes();
-                string tmp = path + ".tmp";
-                File.WriteAllBytes(tmp, bytes);
-                if (File.Exists(path)) File.Replace(tmp, path, path + ".bak");
-                else File.Move(tmp, path);
+                var bytes = WithPouch(data.ToBytes(), ReadPouch(file, path));
+                WriteFile(path, bytes);
                 Saves++;
                 CtLog.Info($"[Saves] co-op save updated ({(removePosition ? "left the run: position save used up" : "disk save")}): {removed} position save(s) removed, {last.saveStates?.Count ?? 0} save states, disk lives {data.Disks.Total}");
             }

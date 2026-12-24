@@ -15,8 +15,6 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         internal static readonly AccessTools.FieldRef<Inventory, List<Inventory.Pouch>> Pouches = AccessTools.FieldRefAccess<Inventory, List<Inventory.Pouch>>("pouches");
         internal static readonly AccessTools.FieldRef<Item, float> WeightMult = AccessTools.FieldRefAccess<Item, float>("currentWeightMult");
         private static readonly System.Reflection.FieldInfo _centreLocator = AccessTools.Field(typeof(Inventory), "inventoryCenterLocator");
-        private static readonly AccessTools.FieldRef<Inventory, float> MinDistance = AccessTools.FieldRefAccess<Inventory, float>("minDistance");
-        private static readonly AccessTools.FieldRef<Inventory, float> MoveSpeed = AccessTools.FieldRefAccess<Inventory, float>("moveSpeed");
         internal static float BagItemScale = 0.6f;
 
         private const float ShellRadius = 1.6f;
@@ -28,6 +26,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         private PouchZone _zone;
         private readonly List<Item> _items = new List<Item>();
         private readonly Dictionary<Item, uint> _uidOf = new Dictionary<Item, uint>();
+        private readonly Dictionary<Item, Vector3> _pinned = new Dictionary<Item, Vector3>();
         private readonly Dictionary<uint, PendingPut> _puts = new Dictionary<uint, PendingPut>();
         private readonly Dictionary<uint, Item> _takes = new Dictionary<uint, Item>();
         private readonly Dictionary<Item, uint> _pendingTok = new Dictionary<Item, uint>();
@@ -61,10 +60,10 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             if (inv == null || inv.bagHandler == null || inv.itemRoot == null) return;
             if (_inv != inv || _zone == null || !_zone.Alive) { Teardown(); Build(inv); _dirty = true; }
             if (_zone == null) return;
-            if (_zone.Capacity != EntangledStore.Capacity) _zone.Capacity = EntangledStore.Capacity;
             ProcessRemoved();
             ExpirePending();
             if (!_dirty && Time.time >= _nextCheck) { _dirty = true; _zone.RefreshHoles(); }
+            _zone.TickPaint(Inventory.IsShowingInventory());
             if (_dirty && !Spectator.IsOutOfPlay(Player)) Rebuild();
         }
 
@@ -168,7 +167,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
                 var bh = inv.bagHandler;
                 Vector3 centreLocator = Vector3.forward * ShellRadius;
                 if (_centreLocator?.GetValue(inv) is Transform loc && loc != null) centreLocator = inv.itemRoot.InverseTransformPoint(loc.position);
-                _zone = new PouchZone(inv.itemRoot, bh, centreLocator) { Capacity = EntangledStore.Capacity };
+                _zone = new PouchZone(inv.itemRoot, bh, centreLocator);
                 _inv = inv;
                 _onGone = OnMirrorGone;
                 CtLog.Info("[CoopPerks] Entangled Pouch area added to the bag: " + _zone.Describe());
@@ -181,6 +180,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             foreach (var it in new List<Item>(_items)) { Unhook(it); DestroyLocal(it); }
             _items.Clear();
             _uidOf.Clear();
+            _pinned.Clear();
             _pendingTok.Clear();
             _refusedShown.Clear();
             _zone?.Destroy();
@@ -200,7 +200,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         internal void AfterPushApart(Inventory inv)
         {
             if (inv != _inv || _zone == null) return;
-            Arrange(inv);
+            HoldInPlace();
             if (Syncing > 0 || Spectator.IsOutOfPlay(Player)) return;
             var vanilla = Pouches(inv);
             _scan.Clear();
@@ -220,34 +220,21 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             }
         }
 
-        private readonly List<Transform> _arrange = new List<Transform>();
         private readonly List<Item> _scan = new List<Item>();
 
-        private void Arrange(Inventory inv)
+        private void HoldInPlace()
         {
-            float min = 0.35f, speed = 4f;
-            try { min = Mathf.Max(0.05f, MinDistance(inv)); speed = Mathf.Max(0.1f, MoveSpeed(inv)); } catch { }
             float dt = Time.deltaTime;
-            _arrange.Clear();
             foreach (var it in _items)
             {
                 var drop = it?.GetDropObject(false);
-                if (drop == null) continue;
+                if (drop == null || !_pinned.TryGetValue(it, out var at)) continue;
                 if (!drop.gameObject.activeSelf) drop.gameObject.SetActive(true);
-                _arrange.Add(drop.transform);
+                var t = drop.transform;
+                t.localPosition = at;
+                t.localRotation = _zone.Facing(at, it.upDirection);
+                t.localScale = Vector3.Lerp(t.localScale, Vector3.one * BagItemScale * Mathf.Max(0.01f, it.inventoryScale), dt * 6f);
             }
-            min = Mathf.Min(min, Mathf.Sqrt(_zone.Area / Mathf.Max(1, _zone.Capacity)) * 0.8f);
-            for (int a = 0; a < _arrange.Count; a++)
-                for (int b = a + 1; b < _arrange.Count; b++)
-                {
-                    var ta = _arrange[a]; var tb = _arrange[b];
-                    var d = ta.localPosition - tb.localPosition;
-                    float m = d.magnitude;
-                    if (m >= min) continue;
-                    var push = (m > 1e-4f ? d / m : Vector3.Cross(_zone.Centre, Vector3.up).normalized) * (min - m) * speed * dt;
-                    ta.localPosition += push * 0.5f;
-                    tb.localPosition -= push * 0.5f;
-                }
         }
 
         private void OnMirrorGone(Item item)
@@ -285,7 +272,9 @@ namespace ClimbTogether.Game.Economy.CoopPerks
 
         private void Unhook(Item item)
         {
-            if (item == null || _onGone == null) return;
+            if (item == null) return;
+            _pinned.Remove(item);
+            if (_onGone == null) return;
             item._OnPickupAction -= _onGone;
             item._OnClearDropObject -= _onGone;
         }
@@ -293,6 +282,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         private void StartPut(Item item)
         {
             if (item == null || item.hasBeenDestroyed || InAHand(item) || _items.Contains(item)) return;
+            Game.Players.ItemSkins.Keep(item);
             string json = "";
             try { json = item.GetSaveInfo().data ?? ""; } catch (Exception e) { CtLog.Warn("[CoopPerks] pouch item json: " + e.Message); }
             uint token = _nextToken++;
@@ -300,6 +290,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             var disk = putDrop != null && _zone != null ? _zone.ToDisk(putDrop.transform.localPosition) : Vector2.zero;
             _puts[token] = new PendingPut { Prefab = item.prefabName, Json = json, At = Time.unscaledTime, Item = item };
             _pendingTok[item] = token;
+            if (putDrop != null) _pinned[item] = putDrop.transform.localPosition;
             _items.Add(item);
             Hook(item);
             ApplyWeights();
@@ -315,9 +306,9 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             _removed.Clear();
             foreach (var (item, uid) in list)
             {
-                if (item == null || item.hasBeenDestroyed) { _dirty = true; continue; }
+                if (item == null || (item.hasBeenDestroyed && Spectator.IsOutOfPlay(Player))) continue;
                 _takes[uid] = item;
-                CtLog.Info($"[CoopPerks] Entangled Pouch: taking {item.prefabName} out");
+                CtLog.Info($"[CoopPerks] Entangled Pouch: {(item.hasBeenDestroyed ? $"{item.prefabName} was used up straight from the pouch" : $"taking {item.prefabName} out")}");
                 EntangledStore.Take(uid);
             }
             ApplyWeights();
@@ -364,7 +355,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             {
                 foreach (var it in new List<Item>(_items))
                 {
-                    if (it == null || it.hasBeenDestroyed) { _items.Remove(it); if (it != null) { _uidOf.Remove(it); _pendingTok.Remove(it); } changed = true; continue; }
+                    if (it == null || it.hasBeenDestroyed) { _items.Remove(it); if (it != null) { _uidOf.Remove(it); _pendingTok.Remove(it); _pinned.Remove(it); } changed = true; continue; }
                     if (_pendingTok.ContainsKey(it)) { pending.Add(it); continue; }
                     if (_uidOf.TryGetValue(it, out uint uid) && wantIds.Contains(uid) && !byUid.ContainsKey(uid)) { byUid[uid] = it; continue; }
                     _items.Remove(it);
@@ -376,9 +367,11 @@ namespace ClimbTogether.Game.Economy.CoopPerks
                 foreach (var e in want)
                 {
                     if (byUid.ContainsKey(e.Uid)) continue;
-                    var item = MakeItem(e.Prefab, e.Json);
+                    var item = Interact.ItemFactory.Create(e.Prefab, e.Json);
                     if (item == null) continue;
-                    _inv.AddItemToInventoryScreen(_zone.FromDisk(e.U, e.V), item, true, false, false);
+                    var at = _zone.FromDisk(e.U, e.V);
+                    _inv.AddItemToInventoryScreen(at, item, true, false, false);
+                    _pinned[item] = at;
                     _uidOf[item] = e.Uid;
                     byUid[e.Uid] = item;
                     Hook(item);
@@ -406,33 +399,10 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             for (int i = 0; i < _items.Count; i++) if (_items[i] != null) WeightMult(_items[i]) = i == 0 ? 1f : 0f;
         }
 
-        internal static Item MakeItem(string prefab, string json)
-        {
-            var asset = string.IsNullOrEmpty(prefab) ? null : CL_AssetManager.GetItemObjectPrefab(prefab);
-            if (asset == null || asset.itemData == null) { CtLog.Warn("[CoopPerks] Entangled Pouch: unknown item " + prefab); return null; }
-            Item clone = null;
-            if (!string.IsNullOrEmpty(json))
-            {
-                try
-                {
-                    var parsed = JsonUtility.FromJson<Item>(json);
-                    if (parsed != null)
-                    {
-                        clone = parsed.GetClone();
-                        clone.CopyNonDataFromItemAsset(asset.itemData);
-                    }
-                }
-                catch (Exception e) { CtLog.Debug("[CoopPerks] pouch item data: " + e.Message); clone = null; }
-            }
-            if (clone == null) clone = asset.itemData.GetClone();
-            if (string.IsNullOrEmpty(clone.prefabName)) clone.prefabName = prefab;
-            return clone;
-        }
-
         private void ReturnToBag(string prefab, string json)
         {
             var inv = Inventory.instance;
-            var item = MakeItem(prefab, json);
+            var item = Interact.ItemFactory.Create(prefab, json);
             if (inv == null || item == null) return;
             Syncing++;
             try
@@ -500,7 +470,6 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         private const float HolePad = 0f;
         private const float RimWidth = 0.45f;
         private const float OuterRingAt = 0.993f;
-        internal const float Inset = 3f;
         private const int TexWidth = 384;
 
         private readonly Transform _root;
@@ -516,9 +485,20 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         private Sprite _sprite;
         private string _holeKey;
 
-        internal int Capacity { get; set; } = 1;
+        private sealed class PaintJob
+        {
+            public Vector3 Centre, Right, Up;
+            public float XMin, XMax, YMin, YMax, Pix, PixDeg;
+            public int Width, Height, Row;
+            public Color32[] Pixels;
+        }
+
+        private const double OpenPaintMs = 4.0, HiddenPaintMs = 1.0;
+        private static readonly Color Fill = new Color(0.36f, 0.12f, 0.55f, 0.16f), Rim = new Color(0.62f, 0.40f, 0.80f, 0.55f);
+        private readonly System.Diagnostics.Stopwatch _paintClock = new System.Diagnostics.Stopwatch();
+        private PaintJob _job;
+
         internal Vector3 Centre { get; private set; }
-        internal float Area { get; private set; }
         internal bool Alive => _go != null;
 
         internal PouchZone(Transform root, Bag_Handler bag, Vector3 locator)
@@ -526,8 +506,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             _root = root;
             _bag = bag;
             _axis = locator.sqrMagnitude > 1e-4f ? locator.normalized : Vector3.forward;
-            var camUp = bag.bagCamera != null ? root.InverseTransformDirection(bag.bagCamera.transform.up) : Vector3.up;
-            var right = Vector3.Cross(camUp, _axis);
+            var right = Vector3.Cross(Vector3.up, _axis);
             _right = right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
             _up = Vector3.Cross(_axis, _right).normalized;
             _bagAngle = BagAngle(root, bag, _axis);
@@ -568,7 +547,7 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             return a > bagAngle + 5f && a < 85f ? a : bagAngle * 1.5f;
         }
 
-        internal string Describe() => $"capacity {Capacity}, rings {_thIn:0.0}-{_thOut:0.0} deg, arc {ArcFrom:0}-{ArcTo:0} deg, holes {_holes.Count}, area {Area:0.000}, centre {Centre}";
+        internal string Describe() => $"rings {_thIn:0.0}-{_thOut:0.0} deg, arc {ArcFrom:0}-{ArcTo:0} deg, holes {_holes.Count}, centre {Centre}";
 
         private float Phi(Vector3 d) => Mathf.Atan2(Vector3.Dot(d, _up), Vector3.Dot(d, _right)) * Mathf.Rad2Deg;
 
@@ -596,42 +575,44 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             return sd;
         }
 
+        private bool TryViewport(Vector3 d, out Vector2 at, out Vector2 halfTan)
+        {
+            var cam = _bag.bagCamera;
+            float ty = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            halfTan = new Vector2(ty * cam.aspect, ty);
+            at = default;
+            if (d.z <= 0.01f) return false;
+            at = new Vector2(0.5f + d.x / (2f * halfTan.x * d.z), 0.5f + d.y / (2f * halfTan.y * d.z));
+            return true;
+        }
+
         private float ScreenSlack(Vector3 d)
         {
             var cam = _bag.bagCamera;
             if (cam == null) return 90f;
-            var vp = cam.WorldToViewportPoint(_root.TransformPoint(d * ShellRadius));
-            if (vp.z <= 0.01f) return -90f;
+            if (!TryViewport(d, out var vp, out _)) return -90f;
             float fy = cam.fieldOfView, fx = fy * cam.aspect;
             return Mathf.Min(Mathf.Min(vp.x - 0.02f, 0.98f - vp.x) * fx, Mathf.Min(vp.y - 0.04f, 0.97f - vp.y) * fy);
         }
 
-        private Vector3 OnScreen(Vector3 d, float inset)
+        private Vector3 OnScreen(Vector3 d)
         {
-            var cam = _bag.bagCamera;
-            if (cam == null) return d;
-            var vp = cam.WorldToViewportPoint(_root.TransformPoint(d * ShellRadius));
-            if (vp.z <= 0.01f) return Centre.normalized;
-            float my = inset / cam.fieldOfView, mx = my / Mathf.Max(0.1f, cam.aspect);
-            float x = Mathf.Clamp(vp.x, 0.02f + mx, 0.98f - mx), y = Mathf.Clamp(vp.y, 0.04f + my, 0.97f - my);
+            if (_bag.bagCamera == null) return d;
+            if (!TryViewport(d, out var vp, out var halfTan)) return Centre.normalized;
+            float x = Mathf.Clamp(vp.x, 0.02f, 0.98f), y = Mathf.Clamp(vp.y, 0.04f, 0.97f);
             if (Mathf.Approximately(x, vp.x) && Mathf.Approximately(y, vp.y)) return d;
-            var local = _root.InverseTransformPoint(cam.ViewportToWorldPoint(new Vector3(x, y, vp.z)));
-            return local.sqrMagnitude > 1e-6f ? local.normalized : d;
+            return new Vector3((x - 0.5f) * 2f * halfTan.x, (y - 0.5f) * 2f * halfTan.y, 1f).normalized;
         }
 
-        internal Vector3 Contain(Vector3 local, float inset)
+        private Vector3 Contain(Vector3 d)
         {
-            var d = local.sqrMagnitude > 1e-6f ? local.normalized : Centre.normalized;
             for (int k = 0; k < 4; k++)
             {
-                float th = Mathf.Clamp(Vector3.Angle(d, _axis), _thIn + inset, _thOut - inset);
-                float m = inset / Mathf.Max(0.2f, Mathf.Sin(th * Mathf.Deg2Rad));
-                float ph = Mathf.Clamp(Phi(d), ArcFrom + m, ArcTo - m);
-                d = Dir(th, ph);
+                d = Dir(Mathf.Clamp(Vector3.Angle(d, _axis), _thIn, _thOut), Mathf.Clamp(Phi(d), ArcFrom, ArcTo));
                 foreach (var h in _holes)
-                    if (Vector3.Angle(d, h.dir) < h.rho + inset)
-                        d = Tilt(h.dir, Vector3.Angle(d, h.dir) < 0.01f ? h.dir + _up : d, h.rho + inset);
-                d = OnScreen(d, inset);
+                    if (Vector3.Angle(d, h.dir) < h.rho)
+                        d = Tilt(h.dir, Vector3.Angle(d, h.dir) < 0.01f ? h.dir + _up : d, h.rho);
+                d = OnScreen(d);
             }
             return d * ShellRadius;
         }
@@ -657,23 +638,21 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         {
             float ph = Mathf.Lerp(ArcFrom, ArcTo, (Mathf.Clamp(u, -1f, 1f) + 1f) * 0.5f);
             float th = Mathf.Lerp(_thIn, _thOut, (Mathf.Clamp(v, -1f, 1f) + 1f) * 0.5f);
-            return Contain(Dir(th, ph), Inset);
+            return Contain(Dir(th, ph));
         }
 
         internal Quaternion Facing(Vector3 local, Vector3 itemUp)
         {
             var eye = _bag.bagCamera != null ? _root.InverseTransformPoint(_bag.bagCamera.transform.position) : Vector3.zero;
-            var camUp = _bag.bagCamera != null ? _root.InverseTransformDirection(_bag.bagCamera.transform.up) : Vector3.up;
-            var look = local - eye + camUp * 0.5f;
+            var look = local - eye + Vector3.up * 0.5f;
             if (look.sqrMagnitude < 1e-6f) look = Centre;
-            var up = Vector3.Lerp(camUp, Vector3.up, 0.5f);
-            if (up.sqrMagnitude < 1e-6f) up = Vector3.up;
-            var face = Quaternion.LookRotation(look, up);
+            var face = Quaternion.LookRotation(look, Vector3.up);
             return itemUp.sqrMagnitude > 1e-6f ? face * Quaternion.LookRotation(itemUp) : face;
         }
 
         internal void RefreshHoles()
         {
+            if (_holeKey != null && _bag.pouchRoot != null && !_bag.pouchRoot.gameObject.activeInHierarchy) return;
             _scratch.Clear();
             var cam = _bag.bagCamera;
             if (_bag.pouchRoot != null && cam != null)
@@ -696,13 +675,13 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             _holes.Clear();
             _holes.AddRange(_scratch);
             Survey();
-            Paint();
+            PlanPaint();
         }
 
         private void Survey()
         {
             const int nt = 24, np = 48;
-            float best = float.MinValue, area = 0f;
+            float best = float.MinValue;
             var bestDir = Dir((_thIn + _thOut) * 0.5f, (ArcFrom + ArcTo) * 0.5f);
             float dt = (_thOut - _thIn) / nt, dp = (ArcTo - ArcFrom) / np;
             for (int i = 0; i < nt; i++)
@@ -711,16 +690,14 @@ namespace ClimbTogether.Game.Economy.CoopPerks
                     float th = _thIn + (i + 0.5f) * dt, ph = ArcFrom + (j + 0.5f) * dp;
                     var d = Dir(th, ph);
                     float slack = Mathf.Min(SignedDist(d), ScreenSlack(d));
-                    if (slack <= 0f) continue;
-                    area += dt * Mathf.Deg2Rad * dp * Mathf.Deg2Rad * Mathf.Sin(th * Mathf.Deg2Rad);
-                    if (slack > best) { best = slack; bestDir = d; }
+                    if (slack > 0f && slack > best) { best = slack; bestDir = d; }
                 }
-            Area = area * ShellRadius * ShellRadius;
             Centre = bestDir * ShellRadius;
         }
 
-        private void Paint()
+        private void PlanPaint()
         {
+            _job = null;
             var c = Centre.normalized;
             var up = (_up - c * Vector3.Dot(_up, c)).normalized;
             var right = Vector3.Cross(up, c).normalized;
@@ -740,36 +717,59 @@ namespace ClimbTogether.Game.Economy.CoopPerks
             if (w <= 1e-4f || h <= 1e-4f) return;
             int tw = TexWidth, th = Mathf.Clamp(Mathf.RoundToInt(TexWidth * h / w), 32, 1024);
             float pix = w / tw;
-            float pixDeg = pix / BackRadius * Mathf.Rad2Deg;
-            var fill = new Color(0.36f, 0.12f, 0.55f, 0.16f);
-            var rim = new Color(0.62f, 0.40f, 0.80f, 0.55f);
-            var px = new Color[tw * th];
-            var origin = c * BackRadius;
-            for (int y = 0; y < th; y++)
-                for (int x = 0; x < tw; x++)
-                {
-                    var p = origin + right * (xmin + (x + 0.5f) * pix) + up * (ymin + (y + 0.5f) * pix);
-                    float sd = SignedDist(p.normalized);
-                    float inside = Mathf.Clamp01(sd / pixDeg + 0.5f);
-                    if (inside <= 0f) { px[y * tw + x] = Color.clear; continue; }
-                    float ring = Mathf.Clamp01(1f - Mathf.Abs(sd - RimWidth * 0.5f) / (RimWidth * 0.5f + pixDeg * 0.5f));
-                    var col = Color.Lerp(fill, rim, ring);
-                    col.a *= inside;
-                    px[y * tw + x] = col;
-                }
+            _job = new PaintJob
+            {
+                Centre = c, Right = right, Up = up, XMin = xmin, XMax = xmax, YMin = ymin, YMax = ymax,
+                Pix = pix, PixDeg = pix / BackRadius * Mathf.Rad2Deg, Width = tw, Height = th,
+            };
+        }
+
+        internal void TickPaint(bool open)
+        {
+            if (_job == null) return;
+            double budget = open ? OpenPaintMs : _sprite == null ? HiddenPaintMs : 0.0;
+            if (budget <= 0.0) return;
+            _job.Pixels ??= new Color32[_job.Width * _job.Height];
+            _paintClock.Restart();
+            do PaintRow(_job, _job.Row++);
+            while (_job.Row < _job.Height && _paintClock.Elapsed.TotalMilliseconds < budget);
+            if (_job.Row < _job.Height) return;
+            var done = _job;
+            _job = null;
+            FinishPaint(done);
+        }
+
+        private void PaintRow(PaintJob j, int y)
+        {
+            var start = j.Centre * BackRadius + j.Up * (j.YMin + (y + 0.5f) * j.Pix);
+            for (int x = 0; x < j.Width; x++)
+            {
+                float sd = SignedDist((start + j.Right * (j.XMin + (x + 0.5f) * j.Pix)).normalized);
+                float inside = Mathf.Clamp01(sd / j.PixDeg + 0.5f);
+                if (inside <= 0f) continue;
+                float ring = Mathf.Clamp01(1f - Mathf.Abs(sd - RimWidth * 0.5f) / (RimWidth * 0.5f + j.PixDeg * 0.5f));
+                var col = Color.Lerp(Fill, Rim, ring);
+                col.a *= inside;
+                j.Pixels[y * j.Width + x] = col;
+            }
+        }
+
+        private void FinishPaint(PaintJob j)
+        {
+            int tw = j.Width, th = j.Height;
             if (_tex == null || _tex.width != tw || _tex.height != th)
             {
                 if (_tex != null) UnityEngine.Object.Destroy(_tex);
                 _tex = new Texture2D(tw, th, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, name = "CT_EntangledPouchZone" };
             }
-            _tex.SetPixels(px);
+            _tex.SetPixels32(j.Pixels);
             _tex.Apply(false, false);
             if (_sprite != null) UnityEngine.Object.Destroy(_sprite);
-            _sprite = Sprite.Create(_tex, new Rect(0, 0, tw, th), new Vector2(0.5f, 0.5f), tw / w);
+            _sprite = Sprite.Create(_tex, new Rect(0, 0, tw, th), new Vector2(0.5f, 0.5f), 1f / j.Pix);
             _sprite.name = "CT_EntangledPouchZone";
             _sr.sprite = _sprite;
-            _go.transform.localPosition = origin + right * ((xmin + xmax) * 0.5f) + up * ((ymin + ymax) * 0.5f);
-            _go.transform.localRotation = Quaternion.LookRotation(c, up);
+            _go.transform.localPosition = j.Centre * BackRadius + j.Right * ((j.XMin + j.XMax) * 0.5f) + j.Up * ((j.YMin + j.YMax) * 0.5f);
+            _go.transform.localRotation = Quaternion.LookRotation(j.Centre, j.Up);
             _go.transform.localScale = Vector3.one;
         }
 
@@ -862,9 +862,15 @@ namespace ClimbTogether.Game.Economy.CoopPerks
         }
     }
 
-    [HarmonyPatch(typeof(ENT_Player.SaveData), nameof(ENT_Player.SaveData.LoadDataIntoPlayer))]
+    [HarmonyPatch]
     internal static class Patch_PlayerLoad_KeepEntangled
     {
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(ENT_Player.SaveData), nameof(ENT_Player.SaveData.LoadDataIntoPlayer));
+            yield return AccessTools.Method(typeof(Inventory), "ClearInventory");
+        }
+
         private static void Prefix(out bool __state)
         {
             __state = PerkModule_EntangledPouch.Local != null;

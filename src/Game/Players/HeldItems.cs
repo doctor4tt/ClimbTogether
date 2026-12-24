@@ -9,6 +9,7 @@ namespace ClimbTogether.Game.Players
         public const float MaxIntensity = 4f;
 
         public string Prefab;
+        public string Skin;
         public bool LampOn;
         public float Intensity;
 
@@ -16,19 +17,22 @@ namespace ClimbTogether.Game.Players
 
         public static int Quant(float v) => Mathf.RoundToInt(Mathf.Clamp(v, 0f, MaxIntensity) / MaxIntensity * 63f);
 
-        public bool SameIdentity(in HeldSlot o) => (Prefab ?? "") == (o.Prefab ?? "") && LampOn == o.LampOn;
+        public bool SameIdentity(in HeldSlot o) => (Prefab ?? "") == (o.Prefab ?? "") && (Skin ?? "") == (o.Skin ?? "") && LampOn == o.LampOn;
         public bool Same(in HeldSlot o) => SameIdentity(in o) && Quant(Intensity) == Quant(o.Intensity);
 
         public void Write(BitWriter w)
         {
             w.WriteString(Prefab ?? "", 64);
+            bool skinned = !string.IsNullOrEmpty(Skin);
+            w.WriteBool(skinned);
+            if (skinned) w.WriteString(Skin, 64);
             w.WriteBool(LampOn);
             w.WriteRanged(Mathf.Clamp(Intensity, 0f, MaxIntensity), 0f, MaxIntensity, 6);
         }
 
         public static HeldSlot Read(BitReader r)
         {
-            var s = new HeldSlot { Prefab = r.ReadString(64), LampOn = r.ReadBool(), Intensity = r.ReadRanged(0f, MaxIntensity, 6) };
+            var s = new HeldSlot { Prefab = r.ReadString(64), Skin = r.ReadBool() ? r.ReadString(64) : "", LampOn = r.ReadBool(), Intensity = r.ReadRanged(0f, MaxIntensity, 6) };
             if (float.IsNaN(s.Intensity)) s.Intensity = 0f;
             return s;
         }
@@ -96,7 +100,7 @@ namespace ClimbTogether.Game.Players
             Item item = null;
             try { item = hand?.inventoryHand?.currentItem; } catch { }
             if (item == null || item.hasBeenDestroyed) { _cacheItem[i] = null; _cacheLamp[i] = null; return default; }
-            var s = new HeldSlot { Prefab = item.prefabName ?? "" };
+            var s = new HeldSlot { Prefab = item.prefabName ?? "", Skin = ItemSkins.IdOf(item) };
             try
             {
                 var fl = item.GetDropObject(false) as Item_Object_Flashlight;
@@ -156,7 +160,7 @@ namespace ClimbTogether.Game.Players
         public static void WriteJoin(BitWriter w)
         {
             int n = Mathf.Min(1 + RemotePlayers.All.Count, NetConst.MaxPlayers);
-            w.WriteBits((uint)n, 3);
+            w.WriteBits((uint)n, 4);
             w.WriteByte(Net.LocalPeer);
             for (int i = 0; i < Slots; i++) Local[i].Write(w);
             int written = 1;
@@ -172,7 +176,7 @@ namespace ClimbTogether.Game.Players
         public static void ReadJoin(BitReader r)
         {
             if (r.Overflow) return;
-            int n = (int)r.ReadBits(3);
+            int n = (int)r.ReadBits(4);
             if (n > NetConst.MaxPlayers) { r.MarkOverflow(); return; }
             for (int k = 0; k < n && !r.Overflow; k++)
             {

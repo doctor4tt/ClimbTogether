@@ -112,7 +112,7 @@ namespace ClimbTogether.Game.Interact
         }
 
 
-        private static bool Ledgered(CL_Button b) => b != null && !Lifts.IsLiftButton(b) && !Hatches.IsSeal(b) && !Computers.IsLocalOnly(b);
+        private static bool Ledgered(CL_Button b) => b != null && (!Lifts.IsLiftButton(b) || ZoneRides.IsBrake(b)) && !Hatches.IsSeal(b) && !Computers.IsLocalOnly(b);
 
         public static void Counted(NetId id, CL_Button b)
         {
@@ -121,6 +121,11 @@ namespace ClimbTogether.Game.Interact
             Presses[id] = ++n;
             Counted_++;
             if (Net.IsHost) WorldStates.Record(b, WorldStateKind.ButtonPresses, n);
+        }
+
+        public static void SetCount(NetId id, CL_Button b, int n)
+        {
+            if (id.IsStatic && Ledgered(b)) Presses[id] = n;
         }
 
         public static int PressCount(NetId id) => Presses.TryGetValue(id, out var n) ? n : 0;

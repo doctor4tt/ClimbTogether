@@ -74,19 +74,24 @@ namespace ClimbTogether.Game.World
             if (!Net.IsHost || HostConfig == null) return;
             WorldModule.HostPublishNow();
             var wl = WorldLoader.instance;
-            var initial = wl != null ? LevelChain.HostSnapshot(wl) : null;
+            var top = LevelChain.HostTopBranch(wl);
+            var initial = LevelChain.HostSnapshot(top);
+            bool built = initial.Entries.Count > 0;
             var msg = new RunStartMsg
             {
                 Config = HostConfig,
                 AlreadyRunning = !StartGate.Holding,
-                Initial = initial != null && initial.Entries.Count > 0 ? initial : null,
+                Initial = built ? initial : null,
+                PartialRoot = built && top.parentLevel != null,
+                HostBranch = built && wl.currentBranch != top ? wl.currentBranch.id : "",
+                Branches = built ? LevelChain.HostSideBranches(wl, top) : null,
             };
             Net.Send(msg, Target.ToPeer(peer));
             Followers.Add(peer);
             Ready.Remove(peer);
             Replicator.ForgetSynced(peer);
             SetInGame(peer, false);
-            CtLog.Info($"[World] RunStart -> peer {peer} (run {RunId}, {(msg.Initial?.Entries.Count ?? 0)} levels, running={msg.AlreadyRunning})");
+            CtLog.Info($"[World] RunStart -> peer {peer} (run {RunId}, {(msg.Initial?.Entries.Count ?? 0)} levels, {(msg.Branches?.Count ?? 0)} side branches, running={msg.AlreadyRunning})");
         }
 
         private static void OnWorldReady(WorldReadyMsg m, MessageContext ctx)
@@ -156,9 +161,10 @@ namespace ClimbTogether.Game.World
         internal static void HostSessionStarted()
         {
             if (CL_GameManager.gMan == null || (WorldLoader.instance == null && !SceneWorld.Applies) || IsMenuGamemode()) return;
-            var cfg = _lastConfig ?? new SessionConfig();
-            HostBeginRun(cfg);
-            StartGate.Reset();
+            var gm = CL_GameManager.gMan;
+            if (WorldPause.MenuOpen) gm.UnPause();
+            CtLog.Info("[World] hosting started during a run: restarting it");
+            gm.RestartScene();
         }
 
         internal static void PeerJoined(NetPeerInfo p)
@@ -233,6 +239,7 @@ namespace ClimbTogether.Game.World
             _clientReleaseReceived = false;
             LevelChain.Pending.Clear();
             LevelChain.HoldForNewWorld = true;
+            LevelChain.SetInitialBranches(m.Branches, m.HostBranch, m.PartialRoot);
             if (m.Initial != null && m.Initial.Entries.Count > 0) LevelChain.Pending.Add((m.Initial, Time.realtimeSinceStartup));
             foreach (var (run, chunk) in WorldModule.EarlyChunks)
                 if (run == cfg.RunId && chunk.Entries.Count > 0) LevelChain.Pending.Add((chunk, Time.realtimeSinceStartup));
@@ -391,8 +398,6 @@ namespace ClimbTogether.Game.World
         }
 
 
-        private static SessionConfig _lastConfig;
-
         internal static void InitializeGlobalsPrefix(CL_GameManager gm)
         {
             _capturing = SessionConfig.CaptureBeforeInit(gm);
@@ -422,7 +427,6 @@ namespace ClimbTogether.Game.World
             var cfg = _capturing ?? new SessionConfig();
             _capturing = null;
             cfg.CaptureAfterInit();
-            _lastConfig = cfg;
             if (!Net.Active) return;
             if (IsMenuGamemode()) return;
             WorldLoader.customSeed = true;

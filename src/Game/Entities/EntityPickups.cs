@@ -12,9 +12,10 @@ namespace ClimbTogether.Game.Entities
 
         private static readonly Dictionary<uint, byte> _takenBy = new Dictionary<uint, byte>();
         private static readonly HashSet<uint> _pendingHide = new HashSet<uint>();
-        private static readonly System.Reflection.MethodInfo ClearItemFromInventory = AccessTools.Method(typeof(Inventory), "ClearItemFromInventory");
+        private sealed class Pending { public EntityNet Net; public Interact.Items.WorldPlacement Where; }
+        private static readonly Dictionary<uint, Pending> _pending = new Dictionary<uint, Pending>();
 
-        internal static void Clear() { _takenBy.Clear(); _pendingHide.Clear(); }
+        internal static void Clear() { _takenBy.Clear(); _pendingHide.Clear(); _pending.Clear(); }
 
         private static readonly List<uint> _gone = new List<uint>();
 
@@ -57,8 +58,10 @@ namespace ClimbTogether.Game.Entities
             var ge = drop.GetComponent<GameEntity>();
             var net = EntityNet.Of(ge);
             if (net == null || !net.IsRegistered) return false;
+            if (net.TakenLocally) return true;
             TakenSent++;
             if (Interact.Items.FixesOn && !net.HasAuthority) net.TakenLocally = true;
+            if (Net.IsClient) _pending[net.Id.Value] = new Pending { Net = net, Where = Interact.Items.WorldPlacement.Capture(drop.transform) };
             CtLog.Info($"[Entities] picked up denizen {net.name} {net.Id} as an item");
             if (Net.IsHost) _takenBy[net.Id.Value] = Net.LocalPeer;
             Net.Send(new EntityTakenMsg { Id = net.Id, Picker = Net.LocalPeer }, Net.IsHost ? Target.Others : Target.Host, Delivery.Reliable);
@@ -79,7 +82,15 @@ namespace ClimbTogether.Game.Entities
         internal static void OnTakenMsg(EntityTakenMsg m, MessageContext ctx)
         {
             if (ctx.IsLocal) return;
-            if (!Replicator.TryGet(m.Id, out var o) || !(o is EntityNet net) || net.Entity == null) { TakenRejected++; return; }
+            Pending pending = null;
+            if (Net.IsClient && ctx.FromHost && _pending.TryGetValue(m.Id.Value, out pending)) _pending.Remove(m.Id.Value);
+            if (Net.IsClient && m.Refused) { if (ctx.FromHost) OnRefused(m, pending); return; }
+            if (!Replicator.TryGet(m.Id, out var o) || !(o is EntityNet net) || net.Entity == null)
+            {
+                TakenRejected++;
+                if (Net.IsHost && !(_takenBy.TryGetValue(m.Id.Value, out byte by) && by == ctx.Sender)) Refuse(m.Id, ctx.Sender, false);
+                return;
+            }
             var go = net.Entity.gameObject;
             if (Net.IsHost)
             {
@@ -91,10 +102,12 @@ namespace ClimbTogether.Game.Entities
                     Net.Send(new EntityTakenMsg { Id = m.Id, Picker = taker }, Target.ToPeer(ctx.Sender), Delivery.Reliable);
                     return;
                 }
+                if (taker == ctx.Sender && _takenBy.ContainsKey(m.Id.Value)) return;
                 if (!go.activeInHierarchy || sender == null || Vector3.Distance(sender.Position, go.transform.position) > 12f)
                 {
                     TakenRejected++;
-                    CtLog.Debug($"[Entities] pickup of {net.name} by #{ctx.Sender} rejected");
+                    CtLog.Info($"[Entities] pickup of {net.name} by #{ctx.Sender} rejected: {(go.activeInHierarchy ? "out of range" : "not in the world")}");
+                    Refuse(m.Id, ctx.Sender, EntityNet.ActiveInLevel(go.transform));
                     return;
                 }
                 _takenBy[m.Id.Value] = ctx.Sender;
@@ -118,10 +131,46 @@ namespace ClimbTogether.Game.Entities
             Hide(net, m.Picker);
         }
 
+        private static void Refuse(NetId id, byte peer, bool inWorld) =>
+            Net.Send(new EntityTakenMsg { Id = id, Picker = NetConst.InvalidPeer, Refused = true, InWorld = inWorld }, Target.ToPeer(peer), Delivery.Reliable);
+
+        private static void OnRefused(EntityTakenMsg m, Pending pending)
+        {
+            var net = pending?.Net;
+            if (net == null || net.Entity == null) return;
+            var io = net.Entity.GetComponent<Item_Object>();
+            var item = io != null ? io.itemData : null;
+            if (item != null && item.inventory == null && net.BoundItem != null)
+            {
+                TakenRolledBack++;
+                net.TakenLocally = false;
+                CtLog.Info($"[Entities] denizen {net.name} {m.Id}: pickup refused after we dropped it, our copy is removed");
+                item.Destroy();
+                return;
+            }
+            if (!m.InWorld || item == null) { RollBack(net, io, NetConst.InvalidPeer); return; }
+            TakenRolledBack++;
+            using (Net.Suppress())
+            {
+                try
+                {
+                    var inv = Inventory.instance;
+                    if (inv != null && item.inventory != null) Interact.BagItems.TakeOut(inv, item, keepObject: true);
+                }
+                catch (Exception e) { CtLog.Warn("[Entities] refused denizen pickup: " + e.Message); }
+                item.inventory = null;
+                item.inBag = false;
+                pending.Where.Restore(net.transform);
+                net.TakenLocally = false;
+                net.gameObject.SetActive(true);
+            }
+            CtLog.Info($"[Entities] denizen {net.name} {m.Id}: pickup refused by the host, put back into the world");
+        }
+
         private static void RollBack(EntityNet net, Item_Object io, byte winner)
         {
             TakenRolledBack++;
-            CtLog.Info($"[Entities] denizen {net.name} {net.Id}: #{winner} picked it up first, our copy is dropped");
+            CtLog.Info($"[Entities] denizen {net.name} {net.Id}: {(winner == NetConst.InvalidPeer ? "the host refused the pickup" : $"#{winner} picked it up first")}, our copy is dropped");
             net.TakenLocally = false;
             var item = io != null ? io.itemData : null;
             var inv = Inventory.instance;
@@ -131,11 +180,7 @@ namespace ClimbTogether.Game.Entities
                 {
                     if (inv != null && item != null && item.inventory != null)
                     {
-                        bool inHand = false;
-                        foreach (var h in inv.itemHands) if (h != null && h.currentItem == item) inHand = true;
-                        if (inHand) inv.ClearItemFromHand(item);
-                        else ClearItemFromInventory?.Invoke(inv, new object[] { item });
-                        inv.bagItems.Remove(item);
+                        Interact.BagItems.TakeOut(inv, item, keepObject: false);
                         item.inventory = null;
                         item.Destroy(false);
                     }

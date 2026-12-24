@@ -11,6 +11,9 @@ namespace ClimbTogether.Game.Entities
     {
         private static readonly Dictionary<Type, Func<object, Component>> _selfResolvers = new Dictionary<Type, Func<object, Component>>();
 
+        private static readonly AccessTools.FieldRef<Barnacle_Tongue_Core, Barnacle_Tongue_Interface_Module_Basic> TongueInterface =
+            GameReflection.Ref<Barnacle_Tongue_Core, Barnacle_Tongue_Interface_Module_Basic>("barnacleInterface");
+
         private static readonly Dictionary<byte, (Vector3 last, Vector3 vel)> _vel = new Dictionary<byte, (Vector3, Vector3)>();
 
         public static GameEntity Vanilla() => ENT_Player.GetPlayer();
@@ -70,18 +73,9 @@ namespace ClimbTogether.Game.Entities
             if (ent is AIGameEntity ai && ai.target != null)
             {
                 var tp = ForTransform(ai.target);
-                if (tp != null && tp.Entity != null && tp.Alive)
-                {
-                    if (PlayerRegistry.All.Count < 2 || !Targeting.Due(ai)) return tp;
-                    var near = PlayerRegistry.NearestAlive(comp.transform.position);
-                    if (near == null || near == tp || near.Entity == null) return tp;
-                    Vector3 at = comp.transform.position;
-                    if (Vector3.Distance(at, near.Position) > Vector3.Distance(at, tp.Position) * Targeting.SwitchRatio) return tp;
-                    Targeting.Retargets++;
-                    return near;
-                }
+                if (tp != null && tp.Entity != null && tp.Alive) return tp;
             }
-            var n = PlayerRegistry.NearestAlive(comp.transform.position);
+            var n = PlayerRegistry.NearestTargetable(comp.transform.position);
             return n != null && n.Entity != null ? n : null;
         }
 
@@ -133,18 +127,8 @@ namespace ClimbTogether.Game.Entities
 
         private static Func<object, Component> BuildResolver(Type t)
         {
-            if (typeof(Barnacle_Tongue_Core).IsAssignableFrom(t))
-            {
-                var fi = AccessTools.Field(typeof(Barnacle_Tongue_Core), "barnacleInterface");
-                if (fi != null)
-                    return o =>
-                    {
-                        var bi = fi.GetValue(o);
-                        if (bi == null) return null;
-                        var m = AccessTools.Method(bi.GetType(), "GetBarnacle");
-                        return m?.Invoke(bi, null) as Component;
-                    };
-            }
+            if (typeof(Barnacle_Tongue_Core).IsAssignableFrom(t) && TongueInterface != null)
+                return o => TongueInterface((Barnacle_Tongue_Core)o)?.GetBarnacle();
             string[] names = { "denizen", "ent", "entity", "owner", "attackModule" };
             foreach (var n in names)
             {

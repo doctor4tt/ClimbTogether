@@ -63,7 +63,6 @@ namespace ClimbTogether.Game.Interact
         public static event Action<byte, int, ItemUseKind, string> RemoteItemUse;
 
         internal static readonly AccessTools.FieldRef<Item, Item_Object> DropObject = AccessTools.FieldRefAccess<Item, Item_Object>("dropObject");
-        private static readonly System.Reflection.MethodInfo ClearItemFromInventory = AccessTools.Method(typeof(Inventory), "ClearItemFromInventory");
 
         public static void Init()
         {
@@ -136,7 +135,13 @@ namespace ClimbTogether.Game.Interact
                 Replicator.Unregister(ni);
                 return true;
             }
-            if (ni.LocallyTaken) return false;
+            if (ni.LocallyTaken)
+            {
+                if (!_pending.TryGetValue(id, out var again) || !again.Dropped) return false;
+                again.Dropped = false;
+                again.Item = item;
+                return true;
+            }
             var where = WorldPlacement.Capture(drop.transform);
             ni.LocallyTaken = true; ni.TakenAt = Time.time;
             _pending[id] = new PendingPickup { Item = item, Obj = ni, Time = Time.time, Where = where };
@@ -158,13 +163,15 @@ namespace ClimbTogether.Game.Interact
             DenyReason? deny = null;
             if (_taken.ContainsKey(m.Id)) deny = DenyReason.Taken;
             else if (ni == null || ni.ItemObject == null) deny = DenyReason.Gone;
-            else if (!ni.gameObject.activeSelf) deny = DenyReason.Taken;
+            else if (!ni.gameObject.activeSelf && ni.Authority != ctx.Sender) deny = DenyReason.Taken;
             else if (!ni.ItemObject.canPickup) deny = DenyReason.NotAllowed;
             else if (!InteractScope.InRange(ctx.Sender, ni.transform.position, 12f)) deny = DenyReason.NotAllowed;
             else if (PickupFilter != null && !PickupFilter(m.Id, ctx.Sender)) deny = DenyReason.NotAllowed;
             else if (DevRefuseNext > 0) { DevRefuseNext--; deny = DenyReason.NotAllowed; CtLog.Info($"[Items] dev: refusing #{ctx.Sender}'s pickup of {m.Id}"); }
             if (deny.HasValue)
             {
+                CtLog.Info($"[Items] refused #{ctx.Sender}'s pickup of {(ni != null ? ni.name : "missing item")} {m.Id}: {deny.Value}" +
+                    $" (taken by {(_taken.TryGetValue(m.Id, out var holder) ? "#" + holder : "nobody")}{(ni != null ? $", active={ni.gameObject.activeSelf}, authority #{ni.Authority}" : "")})");
                 Net.Send(new ItemPickupDenied { Id = m.Id, Reason = deny.Value }, Target.ToPeer(ctx.Sender));
                 return;
             }
@@ -198,6 +205,7 @@ namespace ClimbTogether.Game.Interact
             if (ni == null) { Ledger.ApplyLater(id, LedgerKind.ItemTaken); return; }
             var item = ni.ItemObject != null ? ni.ItemObject.itemData : null;
             if (item != null && item.inventory != null) { Replicator.Unregister(ni); return; }
+            RecoveryLocker.ForgetPickedUp(item);
             Replicator.Unregister(ni);
             using (Net.Suppress())
             {
@@ -210,6 +218,7 @@ namespace ClimbTogether.Game.Interact
         {
             if (!ctx.FromHost || !_pending.TryGetValue(m.Id, out var p)) return;
             _pending.Remove(m.Id);
+            CtLog.Info($"[Items] host refused my pickup of {p.Item?.prefabName} {m.Id}: {m.Reason}{(m.Reason != DenyReason.NotAllowed ? ", item removed" : "")}");
             UndoPickup(p.Item, p.Obj, m.Reason != DenyReason.NotAllowed, p.Where);
         }
 
@@ -221,21 +230,6 @@ namespace ClimbTogether.Game.Interact
             if (drop != null && !EquipmentLockers.InLocker(drop.gameObject)) AnnounceDrop(p.Item, drop);
         }
 
-        private static readonly System.Reflection.FieldInfo PouchesField = AccessTools.Field(typeof(Inventory), "pouches");
-        private static readonly System.Reflection.MethodInfo CalcEncumbrance = AccessTools.Method(typeof(Inventory), "CalculateEncumberance");
-
-        private static void RemoveFromBagKeepObject(Inventory inv, Item item)
-        {
-            if (PouchesField?.GetValue(inv) is System.Collections.IEnumerable pouches)
-                foreach (var o in pouches)
-                {
-                    if (!(o is Inventory.Pouch pouch) || pouch.pouchItems == null || !pouch.pouchItems.Contains(item)) continue;
-                    pouch.RemoveItemFromPouch(item);
-                }
-            inv.bagItems.Remove(item);
-            try { CalcEncumbrance?.Invoke(inv, CalcEncumbrance.GetParameters().Length == 0 ? null : new object[] { true }); } catch { }
-        }
-
         private static void UndoPickup(Item item, NetItem ni, bool destroy, WorldPlacement where)
         {
             var inv = Inventory.instance;
@@ -243,15 +237,7 @@ namespace ClimbTogether.Game.Interact
             {
                 try
                 {
-                    if (inv != null && item != null)
-                    {
-                        bool inHand = false;
-                        foreach (var h in inv.itemHands) if (h != null && h.currentItem == item) inHand = true;
-                        if (inHand) inv.ClearItemFromHand(item);
-                        else if (destroy || !FixesOn) ClearItemFromInventory?.Invoke(inv, new object[] { item });
-                        else RemoveFromBagKeepObject(inv, item);
-                        inv.bagItems.Remove(item);
-                    }
+                    if (inv != null && item != null) BagItems.TakeOut(inv, item, keepObject: !destroy && FixesOn);
                     if (destroy)
                     {
                         if (item != null) { item.inventory = null; item.Destroy(false); }
@@ -271,7 +257,6 @@ namespace ClimbTogether.Game.Interact
                 }
                 catch (Exception e) { CtLog.Warn("Undo pickup failed: " + e.Message); }
             }
-            CtLog.Debug($"[Items] pickup undone ({(destroy ? "taken by another player" : "refused")})");
         }
 
 
@@ -356,8 +341,7 @@ namespace ClimbTogether.Game.Interact
             Item_Object io;
             using (Net.Suppress())
             {
-                io = UnityEngine.Object.Instantiate(asset, pos, rot, InteractScope.LevelParent(info.Level));
-                io.transform.localScale = asset.transform.localScale;
+                io = InteractScope.SpawnItem(asset, pos, rot, InteractScope.LevelParent(info.Level));
                 ApplyItemJson(io, prefab, json);
                 KillIfDead(io, prefab);
             }

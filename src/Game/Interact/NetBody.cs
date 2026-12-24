@@ -51,6 +51,35 @@ namespace ClimbTogether.Game.Interact
         }
 
 
+        private bool _idle;
+        private int _idleBits;
+        private Vector3 _idlePos;
+        private Quaternion _idleRot;
+        private Transform _idleParent;
+
+        private bool AtRest => Rigid == null || Rigid.isKinematic || Rigid.IsSleeping();
+
+        protected virtual int FlagBits() => 0;
+
+        private int StateBits() =>
+            (gameObject.activeSelf ? 1 : 0) | (Prop != null && Prop.dead ? 2 : 0) | (Prop != null && Prop.stuck ? 4 : 0) | FlagBits() << 3;
+
+        public override void RememberState()
+        {
+            _idle = AtRest;
+            if (!_idle) return;
+            _idleBits = StateBits();
+            _idleParent = transform.parent;
+            transform.GetPositionAndRotation(out _idlePos, out _idleRot);
+        }
+
+        public override bool StateUnchanged()
+        {
+            if (!_idle || !AtRest || StateBits() != _idleBits || transform.parent != _idleParent) return false;
+            transform.GetPositionAndRotation(out var pos, out var rot);
+            return pos.Equals(_idlePos) && rot.Equals(_idleRot);
+        }
+
         protected virtual void WriteFlags(BitWriter w) { }
         protected virtual void ReadFlags(BitReader r) { }
 
@@ -228,6 +257,19 @@ namespace ClimbTogether.Game.Interact
 
         public static int StaleUnregistered;
 
+        private void OnEnable()
+        {
+            if (!Net.Active || !LocalOrigin || transform.localToWorldMatrix.determinant >= 0f) return;
+            var scale = transform.localScale;
+            transform.localScale = new Vector3(-scale.x, scale.y, scale.z);
+            foreach (var col in GetComponentsInChildren<MeshCollider>())
+            {
+                if (!col.enabled) continue;
+                col.enabled = false;
+                col.enabled = true;
+            }
+        }
+
         protected override void Update()
         {
             if (Items.FixesOn && Net.Active && IsRegistered && !LocallyTaken && InLocalInventory && !HasAuthority)
@@ -240,11 +282,15 @@ namespace ClimbTogether.Game.Interact
             base.Update();
         }
 
+        private bool Unpurchased => ItemObject != null && ItemObject.itemData != null && ItemObject.itemData.HasTag("unpurchased");
+        private bool CanPickup => ItemObject != null && ItemObject.canPickup;
+
+        protected override int FlagBits() => (Unpurchased ? 1 : 0) | (CanPickup ? 2 : 0);
+
         protected override void WriteFlags(BitWriter w)
         {
-            bool unpurchased = ItemObject != null && ItemObject.itemData != null && ItemObject.itemData.HasTag("unpurchased");
-            w.WriteBool(unpurchased);
-            w.WriteBool(ItemObject != null && ItemObject.canPickup);
+            w.WriteBool(Unpurchased);
+            w.WriteBool(CanPickup);
         }
 
         protected override void ReadFlags(BitReader r)

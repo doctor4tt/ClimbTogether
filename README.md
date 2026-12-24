@@ -61,7 +61,7 @@ To update the mod, replace the files with the ones from the new archive. All pla
 - **Progression.** During a run everyone uses the host's breakroom upgrades, unlocked items and experience, so all players have the same items, perks and breakroom modules
 - **Events.** Game events are started by the host and play out the same for everyone. This includes the weather on levels and the loudspeaker
 - **Pause.** Pause stops the game for everyone
-- **Death and respawn.** A dead player's character falls as a ragdoll. A dead player watches the killcam, then spectates living teammates. Every computer has a RESPAWN button that revives all dead players next to the one who pressed it (for roaches from the shared pool). The run ends only when everyone is dead
+- **Death and respawn.** A dead player's character falls as a ragdoll and drops the ordinary items they were carrying (rebar, food, pitons and so on), so teammates can pick them up. Artifacts, trinkets, the hammer and items in the Entangled Pouch stay with the player. The host can turn this off with the **Drop items on death** setting before the run starts. A dead player watches the killcam, then spectates living teammates. Every computer has a RESPAWN button that revives all dead players next to the one who pressed it (for roaches from the shared pool). The run ends only when everyone is dead
 - **Reconnecting.** When a player disconnects, the game pauses for everyone until they reconnect, and they return to their place with the same health, items and perks. The host can press P to continue without them; they then rejoin dead and spectate until the normal respawn rules bring them back. New players appear next to a teammate
 - **Player characters.** Other players are shown as animated 3D characters. Each one has its own animations for walking, jumping, grabbing on and so on
 - **Grabbing players.** You can grab a teammate who holds out a free hand and hang from them. The physics of the interaction is properly worked out: a chain of players weighs more than one, so the stamina of a player holding another drains faster
@@ -81,7 +81,7 @@ Co-op perks have been added to the game. They can be turned off before the run s
 ## Character models
 The mod lets you pick your own 3D avatar. Avatars have full animations for interactions (for example walking, jumping, reloading and so on) and show the item in your hand.
 
-- The mod comes with three characters: **Neko** (the default), **Soach** (the trader beetle from the Bazaar) and **Miku**. They are installed together with the mod; their files are in the [models](models) folder of the repository.
+- The mod comes with four characters: **Neko** (the default), **Soach** (the trader beetle from the Bazaar), **Miku** and **Gordon Freeman**. They are installed together with the mod; their files are in the [models](models) folder of the repository.
 - Pick a character in the **CHARACTERS** tab of the multiplayer menu. Other players see it only if they have the same character installed
 - To add a character by hand, copy its folder (for example `models/neko`) into `BepInEx/plugins/<mod folder>/characters/`, next to `ClimbTogether.dll`.
 - How to make your own character: [models/README.md](models/README.md)

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ClimbTogether.Networking;
-using ClimbTogether.src.UI;
 using ClimbTogether.UI.Voice;
 using TMPro;
 using UnityEngine;
@@ -129,16 +128,12 @@ namespace ClimbTogether.UI
         private static void Build()
         {
             GameUi.Set(_kit.Title, "MULTIPLAYER");
-            if (_kit.Close != null)
-            {
-                _kit.Close.onClick.AddListener(Close);
-                _kit.Close.onClick.AddListener(ModUiAudio.PlayClick);
-            }
+            if (_kit.Close != null) _kit.Close.onClick.AddListener(Close);
             if (_kit.Bar != null)
             {
-                _tabSession = GameUi.Button(_kit.Bar, true, "Session", 180f, 50f, () => { ModUiAudio.PlayClick(); SelectTab("session"); });
-                _tabCharacters = GameUi.Button(_kit.Bar, true, "Characters", 180f, 50f, () => { ModUiAudio.PlayClick(); SelectTab("characters"); });
-                _tabKeys = GameUi.Button(_kit.Bar, true, "Key Bindings", 180f, 50f, () => { ModUiAudio.PlayClick(); SelectTab("keys"); });
+                _tabSession = GameUi.Button(_kit.Bar, true, "Session", 180f, 50f, () => SelectTab("session"));
+                _tabCharacters = GameUi.Button(_kit.Bar, true, "Characters", 180f, 50f, () => SelectTab("characters"));
+                _tabKeys = GameUi.Button(_kit.Bar, true, "Key Bindings", 180f, 50f, () => SelectTab("keys"));
                 var flex = new GameObject("CT_Flex", typeof(RectTransform));
                 flex.transform.SetParent(_kit.Bar, false);
                 GameUi.Size(flex.transform, -1f, 1f);
@@ -202,18 +197,17 @@ namespace ClimbTogether.UI
 
             _transportLabel = Label(_offline, "Connection");
             _transportRow = GameUi.Box(_offline, false, 10f, "Transport");
-            
-            _steam = GameUi.Button(_transportRow, false, "Steam", 185f, 40f, () => { SetTransport(TransportKind.Steam); ModUiAudio.PlayClick(); });
-            _local = GameUi.Button(_transportRow, false, "Local", 185f, 40f, () => { SetTransport(TransportKind.Local); ModUiAudio.PlayClick(); });
+            _steam = GameUi.Button(_transportRow, false, "Steam", 185f, 40f, () => SetTransport(TransportKind.Steam));
+            _local = GameUi.Button(_transportRow, false, "Local", 185f, 40f, () => SetTransport(TransportKind.Local));
 
             GameUi.Space(_offline, 6f);
-            _host = GameUi.Button(_offline, true, "Host", 380f, 50f, () => { SaveName(); SessionControl.Host(); ModUiAudio.PlayClick(); });
+            _host = GameUi.Button(_offline, true, "Host", 380f, 50f, () => { SaveName(); SessionControl.Host(); });
             GameUi.Space(_offline, 4f);
             _targetLabel = Label(_offline, "Lobby code");
             var joinRow = GameUi.Box(_offline, false, 10f, "Join");
             _target = GameUi.Input(joinRow, "", 64, 250f, 44f);
             _target.onValueChanged.AddListener(v => { if (IsSteam) _steamCode = v; else _address = v; });
-            _join = GameUi.Button(joinRow, true, "Join", 120f, 50f, () => { Join(); ModUiAudio.PlayClick(); });
+            _join = GameUi.Button(joinRow, true, "Join", 120f, 50f, Join);
 
             _online = GameUi.Box(left, true, 6f, "Online");
             GameUi.Size(_online, 380f, -1f);
@@ -230,7 +224,7 @@ namespace ClimbTogether.UI
             GameUi.Space(_online, 10f);
             _voiceHeader = GameUi.Header(_online, "Voice Chat");
             _voiceHostRow = GameUi.Box(_online, true, 2f, "VoiceHost");
-            _voiceOn = GameUi.Toggle(_voiceHostRow, "Enabled", 380f, on => { if (VoiceConfig.HostEnabled != null) VoiceConfig.HostEnabled.Value = on; ModUiAudio.PlayClick(); });
+            _voiceOn = GameUi.Toggle(_voiceHostRow, "Enabled", 380f, on => { if (VoiceConfig.HostEnabled != null) VoiceConfig.HostEnabled.Value = on; });
             _voiceRange = GameUi.SliderRow(_voiceHostRow, "Range", 380f, out _voiceRangeValue);
             if (_voiceRange != null)
             {
@@ -267,13 +261,13 @@ namespace ClimbTogether.UI
             GameUi.Size(r.Ping, 62f, 36f);
             r.Status = GameUi.Text(r.Root, "", 17f, GameUi.Dim);
             GameUi.Size(r.Status, 58f, 36f);
-            r.Kick = GameUi.Button(r.Root, false, "Kick", 74f, 32f, () => { if (Net.IsHost) Net.Kick(r.Peer, "Kicked by host"); ModUiAudio.PlayClick(); });
-            r.Respawn = GameUi.Button(r.Root, false, "Revive", 74f, 32f,
-                () => { ModUiAudio.PlayClick(); Toasts.Show(Game.Players.AdminMoves.HostMove(Game.Players.AdminMoves.KRespawn, new[] { r.Peer }, Game.Players.AdminMoves.DefaultAnchor())); });
-            r.Bring = GameUi.Button(r.Root, false, "Bring", 74f, 32f,
-                () => { ModUiAudio.PlayClick(); Toasts.Show(Game.Players.AdminMoves.HostMove(Game.Players.AdminMoves.KTeleport, new[] { r.Peer }, Net.LocalPeer)); });
-            r.GoTo = GameUi.Button(r.Root, false, "Go To", 74f, 32f,
-                () => { ModUiAudio.PlayClick(); Toasts.Show(Game.Players.AdminMoves.HostMove(Game.Players.AdminMoves.KTeleport, new[] { Net.LocalPeer }, r.Peer)); });
+            r.Kick = GameUi.Button(r.Root, false, "Kick", 62f, 32f, () => { if (Net.IsHost) Net.Kick(r.Peer, "Kicked by host"); });
+            r.Respawn = GameUi.Button(r.Root, false, "Revive", 62f, 32f,
+                () => Toasts.Show(Game.Players.AdminMoves.HostMove(Game.Players.AdminMoves.KRespawn, new[] { r.Peer }, Game.Players.AdminMoves.DefaultAnchor())));
+            r.Bring = GameUi.Button(r.Root, false, "Bring", 62f, 32f,
+                () => Toasts.Show(Game.Players.AdminMoves.HostMove(Game.Players.AdminMoves.KTeleport, new[] { r.Peer }, Net.LocalPeer)));
+            r.GoTo = GameUi.Button(r.Root, false, "Go To", 62f, 32f,
+                () => Toasts.Show(Game.Players.AdminMoves.HostMove(Game.Players.AdminMoves.KTeleport, new[] { Net.LocalPeer }, r.Peer)));
             return r;
         }
 

@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>ClimbTogetherReforged</AssemblyName>
     <RootNamespace>ClimbTogether</RootNamespace>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -25,6 +25,7 @@
   <ItemGroup>
     <Compile Include="src\**\*.cs" Exclude="src\Dev\**\*.cs" />
     <Compile Include="src\Dev\**\*.cs" Condition="'$(IncludeDev)' == 'true'" />
+    <EmbeddedResource Include="assets\shaders\dithermask.ctbundle" LogicalName="ClimbTogether.dithermask.ctbundle" />
   </ItemGroup>
 
   <ItemGroup>

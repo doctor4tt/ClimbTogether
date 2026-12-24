@@ -51,7 +51,7 @@ namespace ClimbTogether.Game.Players
             type = (type ?? "").Trim();
             return type.Equals("deathfloor", StringComparison.OrdinalIgnoreCase)
                 || type.Equals("face", StringComparison.OrdinalIgnoreCase)
-                || type.Equals("rejoin", StringComparison.OrdinalIgnoreCase);
+                || type.Equals(Rejoin.DeathType, StringComparison.OrdinalIgnoreCase);
         }
 
         public static Ragdoll ForLocal(ENT_Player p, string type, float life)
@@ -169,6 +169,7 @@ namespace ClimbTogether.Game.Players
                 all[i].localPosition = lp[i]; all[i].localRotation = lr[i]; all[i].localScale = ls[i];
             }
             model.SetRenderersEnabled(true);
+            model.SetFade(0);
             model.SetTint(Color.white);
 
             var r = new Ragdoll

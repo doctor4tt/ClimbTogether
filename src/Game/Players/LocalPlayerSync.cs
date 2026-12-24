@@ -25,7 +25,7 @@ namespace ClimbTogether.Game.Players
             _nextSend = 0f;
         }
 
-        public static void ResetRun() { _ascent = 0f; ForceResend(); }
+        public static void ResetRun() { _ascent = 0f; LocalCarrier.Reset(); ForceResend(); }
 
         public static int PosesSent;
 
@@ -45,7 +45,7 @@ namespace ClimbTogether.Game.Players
             var p = ENT_Player.playerObject;
             if (p == null)
             {
-                e.TargetObject = null; e.Entity = null; e.Alive = false;
+                e.TargetObject = null; e.Entity = null; e.Alive = false; e.InWorld = false;
                 return;
             }
             e.TargetObject = p.gameObject;
@@ -53,6 +53,7 @@ namespace ClimbTogether.Game.Players
             e.Alive = !Spectator.IsOutOfPlay(p);
             e.Position = p.transform.position;
             e.Level = LevelSpace.Locate(e.Position);
+            e.InWorld = !Interact.Areas.IsAway(e);
             if (!p.dead)
             {
                 float h = e.Position.y - LevelSpace.WorldOffset().y;
@@ -126,8 +127,10 @@ namespace ClimbTogether.Game.Players
         private static PoseState Sample(ENT_Player p)
         {
             var s = new PoseState();
-            Vector3 pos = p.transform.position;
+            Vector3 pos = p.transform.position + PendingCarry(p);
             s.Level = LevelSpace.ToLocal(pos, out s.Pos);
+            if (LocalCarrier.TryGet(p, out s.Carrier, out var carrier))
+                s.CarrierPos = Quaternion.Inverse(carrier.rotation) * (pos - carrier.position);
             s.Yaw = p.transform.eulerAngles.y;
             float pitch = PlayerAccess.CamY(p);
             if (pitch > 180f) pitch -= 360f;
@@ -153,6 +156,12 @@ namespace ClimbTogether.Game.Players
                 s.H1 = SampleHand(p, p.hands[1], s.Level, s.Pos);
             }
             return s;
+        }
+
+        private static Vector3 PendingCarry(ENT_Player p)
+        {
+            var attached = p.GetSoftParent();
+            return attached != null && attached.IsParented() ? attached.GetPositionDeltaWorldDifference() : Vector3.zero;
         }
 
         private static HandPose SampleHand(ENT_Player p, ENT_Player.Hand h, ushort level, Vector3 bodyLocal)
@@ -204,8 +213,14 @@ namespace ClimbTogether.Game.Players
                 var ge = src.GetComponent<GameEntity>();
                 if (ge != null) { info.sourceEntity = ge; if (!m.HasPosition) info.position = ge.transform.position; }
             }
-            using (Net.Suppress()) p.Damage(info);
+            bool fatal;
+            using (Net.Suppress()) fatal = p.Damage(info);
+            if (!fatal || p.dead || !KilledByCutscene(info.type)) return;
+            CtLog.Info($"[Players] killed remotely ({info.type}) by a hit from peer {ctx.Sender}");
+            p.Kill(info.type, info);
         }
+
+        private static bool KilledByCutscene(string type) => type == "teeth" || type == "phage";
 
         private static float Effect(float v) => Finite.Ok(v) ? Mathf.Clamp(v, 0f, 60f) : 0f;
 
@@ -224,6 +239,7 @@ namespace ClimbTogether.Game.Players
                     case ProxyForceKind.TonguePull: p.TonguePull(v); break;
                     case ProxyForceKind.SetForce: p.SetForce(v); break;
                     case ProxyForceKind.Acceleration: p.AddAcceleration(v); break;
+                    case ProxyForceKind.ClampToAxis: ProxyClamp.Apply(p, v); break;
                 }
             }
         }
