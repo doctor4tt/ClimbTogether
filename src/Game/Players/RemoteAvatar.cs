@@ -1,5 +1,4 @@
 using ClimbTogether.Networking;
-using Unity.Mathematics;
 using UnityEngine;
 
 namespace ClimbTogether.Game.Players
@@ -16,6 +15,8 @@ namespace ClimbTogether.Game.Players
         private readonly Transform[] _hands = new Transform[2];
         private readonly Transform[] _arms = new Transform[2];
         private readonly Renderer[] _renderers;
+        private readonly FadeMaterials _primFade;
+        private readonly ProximityFade _fade = new ProximityFade();
         private readonly MaterialPropertyBlock _mpb = new MaterialPropertyBlock(), _visorMpb = new MaterialPropertyBlock();
         private readonly Color _color;
         private readonly Vector3[] _handSmoothed = new Vector3[2];
@@ -35,6 +36,7 @@ namespace ClimbTogether.Game.Players
         private CharacterAsset _asset;
         private float _verticalSpeed;
         private Vector3 _lastWorld;
+        private Vector3 _carried;
         private bool _hasLastWorld;
         private float _planarSpeed;
         private float _airTime;
@@ -92,6 +94,7 @@ namespace ClimbTogether.Game.Players
             }
 
             _renderers = Root.GetComponentsInChildren<Renderer>(true);
+            _primFade = new FadeMaterials(_renderers);
             _visorMpb.SetColor("_Color", Color.black);
             _visorMpb.SetColor("_BaseColor", Color.black);
             ApplyColor(_color);
@@ -122,13 +125,29 @@ namespace ClimbTogether.Game.Players
                 if (v > MaxPlanarSpeed) v = _planarSpeed;
                 if (Mathf.Abs(vy) > MaxPlanarSpeed * 2f) vy = _verticalSpeed;
                 float k = 1f - Mathf.Exp(-dt * 10f);
-                Vector3 raw = (worldPos - _lastWorld) / dt;
+                Vector3 raw = (worldPos - _lastWorld + _carried) / dt;
                 if (raw.sqrMagnitude < MaxPlanarSpeed * MaxPlanarSpeed * 4f) Velocity = Vector3.Lerp(Velocity, raw, k);
                 _planarSpeed = Mathf.Lerp(_planarSpeed, v, k);
                 _verticalSpeed = Mathf.Lerp(_verticalSpeed, vy, k);
             }
             _lastWorld = worldPos;
+            _carried = Vector3.zero;
             _hasLastWorld = true;
+        }
+
+        public void Carry(Vector3 by)
+        {
+            _lastWorld += by;
+            _carried += by;
+            for (int i = 0; i < 2; i++) _handSmoothed[i] += by;
+        }
+
+        public void Shift(Vector3 by)
+        {
+            if (Root == null) return;
+            Carry(by);
+            Root.transform.position += by;
+            HeadPosition += by;
         }
 
         public void LateApply()
@@ -215,7 +234,8 @@ namespace ClimbTogether.Game.Players
             if (Root == null || Visible == v && Root.activeSelf == v) return;
             Visible = v;
             Root.SetActive(v);
-            if (!v) { _handInit = false; _hasLastWorld = false; _planarSpeed = 0f; _verticalSpeed = 0f; _airTime = 0f; _feetInit = false; Velocity = Vector3.zero; }
+            if (!v) _fade.Clear();
+            if (!v) { _handInit = false; _hasLastWorld = false; _planarSpeed = 0f; _verticalSpeed = 0f; _airTime = 0f; _feetInit = false; _carried = Vector3.zero; Velocity = Vector3.zero; }
         }
 
         internal CharacterModel DetachModel()
@@ -231,7 +251,7 @@ namespace ClimbTogether.Game.Players
         {
             if (Root == null) return;
             var rot = Quaternion.Euler(0f, yaw, 0f);
-            Root.transform.SetPositionAndRotation(math.lerp(_lastWorld, worldPos, Time.deltaTime), rot);
+            Root.transform.SetPositionAndRotation(worldPos, rot);
             Forward = rot * Vector3.forward;
 
             float crouchDrop = crouch ? _bodyHeight * 0.3f : 0f;
@@ -311,10 +331,22 @@ namespace ClimbTogether.Game.Players
                 _model?.SetTint(on ? Color.Lerp(Color.white, Color.red, 0.75f) : Color.white);
             }
 
-            bool model = HasModel;
-            foreach (var r in _renderers) if (r != null) r.enabled = !model;
+            var cam = Camera.main;
+            float distance = cam != null ? Vector3.Distance(cam.transform.position, worldPos + Vector3.up * 1.0f) : float.MaxValue;
+            bool near = ProximityFade.Hides(distance);
+            _fade.Update(distance);
+            _primFade.SetLevel(_fade.Level);
+            _model?.SetFade(_fade.Level);
+            if (near != _hiddenNear || _renderersDirty)
+            {
+                _hiddenNear = near;
+                _renderersDirty = false;
+                bool model = HasModel;
+                foreach (var r in _renderers) if (r != null) r.enabled = !near && !model;
+                _model?.SetRenderersEnabled(!near);
+            }
 
-            UpdateHeld(held, Quaternion.Euler(Mathf.Clamp(pitch, -89f, 89f), yaw, 0f), false);
+            UpdateHeld(held, Quaternion.Euler(Mathf.Clamp(pitch, -89f, 89f), yaw, 0f), near);
         }
 
         private bool _heldHide;
@@ -327,15 +359,16 @@ namespace ClimbTogether.Game.Players
             for (int i = 0; i < _held.Length; i++)
             {
                 var want = held != null && i < held.Length ? held[i] : default;
-                string prefab = want.Prefab ?? "";
+                string prefab = want.Prefab ?? "", skin = want.Skin ?? "";
                 var v = _held[i];
-                if (v != null && (v.Root == null || v.Prefab != prefab)) { v.Destroy(); v = _held[i] = null; }
+                if (v != null && (v.Root == null || v.Prefab != prefab || v.Skin != skin)) { v.Destroy(); v = _held[i] = null; }
                 if (v == null && prefab.Length > 0)
                 {
-                    v = _held[i] = HeldItemVisual.Create(prefab, Root.transform, i < 2, i == 0);
+                    v = _held[i] = HeldItemVisual.Create(prefab, Root.transform, i < 2, i == 0, skin);
                     if (v == null) continue;
                 }
                 if (v == null) continue;
+                v.SetFade(_fade.Level);
                 Vector3 pos;
                 if (i < 2 && HasModel)
                 {
@@ -422,6 +455,8 @@ namespace ClimbTogether.Game.Players
             _model?.Destroy();
             _model = null;
             for (int i = 0; i < _held.Length; i++) { _held[i]?.Destroy(); _held[i] = null; }
+            _fade.Destroy();
+            _primFade.Destroy();
             if (Root != null) Object.Destroy(Root);
             Root = null;
         }

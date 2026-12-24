@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using ClimbTogether.Game.Players;
+using ClimbTogether.src.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -162,6 +163,7 @@ namespace ClimbTogether.UI
             if (CharacterChoice.Local == null) return;
             if (CharacterChoice.Local.Value != id) CharacterChoice.Local.Value = id;
             CharacterChoice.ForceResend();
+            //ModUiAudio.PlayTabClick();
             Refresh();
         }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ClimbTogether.Networking;
+using ClimbTogether.src.UI;
 using ClimbTogether.UI.Voice;
 using TMPro;
 using UnityEngine;
@@ -128,7 +129,11 @@ namespace ClimbTogether.UI
         private static void Build()
         {
             GameUi.Set(_kit.Title, "MULTIPLAYER");
-            if (_kit.Close != null) _kit.Close.onClick.AddListener(Close);
+            if (_kit.Close != null)
+            {
+                _kit.Close.onClick.AddListener(Close);
+                //_kit.Close.onClick.AddListener(ModUiAudio.PlayButtonClick);
+            }
             if (_kit.Bar != null)
             {
                 _tabSession = GameUi.Button(_kit.Bar, true, "Session", 180f, 50f, () => SelectTab("session"));
@@ -172,6 +177,7 @@ namespace ClimbTogether.UI
             GameUi.Select(_tabCharacters, chars, true);
             GameUi.Select(_tabKeys, keys, true);
             GameUi.Set(_kit.PageTitle, keys ? "KEY BINDINGS" : chars ? "CHARACTERS" : "SESSION");
+            //ModUiAudio.PlayTabClick();
             KeyBindsTab.SetVisible(keys);
             CharactersTab.SetVisible(chars && IsOpen);
         }

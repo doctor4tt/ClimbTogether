@@ -37,6 +37,12 @@
     <Reference Include="$(ManagedDir)\*.dll" Exclude="$(ManagedDir)\System*.dll;$(ManagedDir)\mscorlib.dll;$(ManagedDir)\netstandard.dll;$(ManagedDir)\Mono.*.dll;$(ManagedDir)\Microsoft.*.dll"><Private>false</Private></Reference>
   </ItemGroup>
 
+  <ItemGroup>
+    <Reference Include="WKLib">
+      <HintPath>..\..\..\AppData\Roaming\com.kesomannen.gale\white-knuckle\profiles\bobobaba\BepInEx\plugins\MonkSilly-WKLib\WKLib.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
   <Target Name="GenerateModVersion" BeforeTargets="CoreCompile">
     <PropertyGroup>
       <ModVersionFile>$(IntermediateOutputPath)ModVersion.g.cs</ModVersionFile>

@@ -48,7 +48,7 @@ namespace ClimbTogether.Game.Players
 
     internal sealed class ProximityFade
     {
-        private const float Near = 0.8f, Far = 1.9f, HideDistance = 1.3f;
+        private const float Near = 0.5f, Far = 1.0f, HideDistance = 0.5f;
         private const int Steps = 64, MaxLevel = 48, BaseQueue = 3900;
         private const string ResourceName = "ClimbTogether.dithermask.ctbundle";
         private static readonly int DropId = Shader.PropertyToID("_Drop");
